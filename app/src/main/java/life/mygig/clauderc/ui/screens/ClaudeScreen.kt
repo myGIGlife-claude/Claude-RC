@@ -102,7 +102,7 @@ fun ClaudeScreen(vm: MainViewModel) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             fullItem { Text("Claude Code ${p?.claudeVersion ?: ""}".trim(), style = MaterialTheme.typography.titleMedium) }
-            fullItem { PillTabs(listOf("Accounts", "Plugins", "Tools"), tab, { tab = it }, badges = if (p?.installed?.any { it.update == "available" } == true) setOf(1) else emptySet()) }
+            fullItem { PillTabs(listOf("Accounts", "Plugins", "Tools"), tab, { tab = it }, badges = if (p?.installed?.any { it.enabled && it.update == "available" } == true) setOf(1) else emptySet()) }
             when (tab) {
                 0 -> fullItem { ClusterSection(vm) }
                 1 -> {
