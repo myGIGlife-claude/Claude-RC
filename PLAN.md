@@ -1,14 +1,14 @@
-Last updated: 2026-11-28 00:20 UTC
+Last updated: 2026-11-28 21:30 UTC
 
 ## Goal
 cLaudeRC: an Android app plus server scripts to run, watch, chat with and manage Claude Code sessions on your own server from a phone.
 
 ## Current task
-Fix-all pass done 2026-11-28 (PRs #254-#263). Open:
-- Q3b real queue run: throwaway projects ~/projects/qtest-a and qtest-b are starred, queue ON. It paused itself on the weekly limit (7d 95%) until 18:02 UTC 2026-11-28. After that check: hello.txt committed and T1 ticked in both, queue-log shows turns. Then queue-off, unstar, stop both sessions, and ask Jonathan before deleting the two folders.
-- Install server scripts after #262/#263 merge on green main (self-update).
+Fix-all pass done 2026-11-28 (PRs #254-#266), server scripts installed (main b42a1b3+). Q3b real queue run passed 2026-11-28 (paused on the 7d limit, resumed 18:02, two chats took turns, each finished T1, "plan empty" ended them); test folders deleted, queue off.
+Open:
 - QUESTION: branch protection on main (T16) needs Jonathan's OK.
-- Jonathan: Update now and check the release opens/connects (Gradle bump #241); Gemini worker needs an API key (Google ended personal sign-in); re-enable Drive backup / knowledge schedules if used (cron was missing until 2026-11-28).
+- Jonathan: Update now and check the release opens/connects (Gradle bump #241); Gemini worker needs an API key (Google ended personal sign-in); re-enable Drive backup / knowledge schedules if used (cron was missing until 2026-11-28); a real Copy between two servers once a second server is on SCRIPT_API 58.
+- Old AWS server (Lightsail ai_paradise) STOPPED, not deleted, until Jonathan confirms everything works.
 
 ## Model rule (Jonathan, 2026-11-16, master rule in ~/.claude/CLAUDE.md)
 Orchestrator splits work into small tasks and picks the cheapest model that does each reliably: Haiku = simple, repetitive; Sonnet = standard build, refactor, tests, moderate debugging; Opus = architecture, hard debugging, ambiguous or system-wide, security design/review (Opus takes every top-tier task by default, Agent `model: opus` or `planner`); Fable 5.2 only when Opus failed or is clearly not enough (one-line reason). Same bug survives 2 fixes: go up one level. Orchestrator keeps review, integration and final verification (real build on CI, never "it compiles").
