@@ -1,9 +1,10 @@
-Last updated: 2026-11-28 21:30 UTC
+Last updated: 2026-12-19 UTC
 
 ## Goal
 cLaudeRC: an Android app plus server scripts to run, watch, chat with and manage Claude Code sessions on your own server from a phone.
 
 ## Current task
+P0 parity: P1 (orchestrator), P2 (worker), P4 design (Opus) in progress.
 Fix-all pass done 2026-11-28 (PRs #254-#266), server scripts installed (main b42a1b3+). Q3b real queue run passed 2026-11-28 (paused on the 7d limit, resumed 18:02, two chats took turns, each finished T1, "plan empty" ended them); test folders deleted, queue off.
 Open:
 - QUESTION: branch protection on main (T16) needs Jonathan's OK.
@@ -14,6 +15,15 @@ Open:
 Orchestrator splits work into small tasks and picks the cheapest model that does each reliably: Haiku = simple, repetitive; Sonnet = standard build, refactor, tests, moderate debugging; Opus = architecture, hard debugging, ambiguous or system-wide, security design/review (Opus takes every top-tier task by default, Agent `model: opus` or `planner`); Fable 5.2 only when Opus failed or is clearly not enough (one-line reason). Same bug survives 2 fixes: go up one level. Orchestrator keeps review, integration and final verification (real build on CI, never "it compiles").
 
 ## Tasks (open work only; each has its model and why)
+- [ ] P0 Parity with the official Claude app (Jonathan 2026-12-19: "add all the features missing from the Claude app"). Gap list from official docs (code.claude.com/docs/en/mobile, /remote-control) vs our app:
+  - [ ] P1 Effort picker (/effort low|medium|high|max) + Fast toggle (/fast) in ChatControlsSheet. Check: buttons send the commands. Model: orchestrator (small).
+  - [ ] P2 Voice dictation (mic button in chat input, SpeechRecognizer) + camera photo in the paperclip menu. Check: CI build, unit test of text merge. Model: Sonnet worker.
+  - [ ] P3 Share-sheet intake (ACTION_SEND/SEND_MULTIPLE text+images+files -> pick a chat -> draft + attachments). Check: CI, manual on phone. Model: Sonnet worker, after P2 (shares ChatAttachments).
+  - [ ] P4 Activity view: tool-call cards (Bash/Edit/Read), todo list (TodoWrite), diff of edits + git diff of the session. Needs chat-history to carry tool_use; bump SCRIPT_API. Model: Opus designs, Sonnet builds.
+  - [ ] P5 Search in chat + Copy whole conversation + unread marker per session. Model: Sonnet.
+  - [ ] P6 Push split: "action required" vs "Claude decides" toggles + "notify me when done". Model: Sonnet (server claude-push + app).
+  - [ ] P7 Fork a chat from a message / start a session in a git worktree. Model: Opus design (server), Sonnet build.
+  - Skipped: Claude.ai-only items (cloud sessions, artifacts, memory, Apple Watch/CarPlay, prompt-built widgets).
 - [x] T1 README PR #229 (README brought up to date, CI green): merge, then watch main build. Owner OK needed (merging was blocked once). Model: orchestrator, mechanical.
 - [x] T2 old PRs merged on green (#228, #241 Gradle: test release on the phone, #242).
 - [x] T3 #195 merged.
