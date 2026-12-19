@@ -21,6 +21,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -35,6 +39,10 @@ import life.mygig.clauderc.ui.components.RowChevron
 
 /** Which model alias the chat is on, read from the model id Claude reports (null when it can't be told, e.g. "Plan+Build"). */
 internal fun modelAlias(modelId: String): String? = listOf("opus", "sonnet", "haiku").firstOrNull { modelId.contains(it, ignoreCase = true) }
+
+/** Claude Code's `/effort` levels (`claude --help`, 2.1.353). */
+internal val EFFORT_LEVELS = listOf("low", "medium", "high", "xhigh", "max")
+internal fun effortLabel(level: String): String = when (level) { "medium" -> "Med"; "xhigh" -> "X-high"; else -> level.replaceFirstChar { it.uppercase() } }
 
 internal fun modeLabel(mode: String): String = when (mode) { "auto" -> "Auto"; "plan" -> "Plan"; "edits" -> "Accept edits"; "bypass" -> "Bypass"; else -> "Ask first" }
 
@@ -67,9 +75,24 @@ fun ChatControlsSheet(
                     )
                 }
             }
+            SheetLabel("Effort")
+            // Claude doesn't report the effort level, so only the last pick made here is shown.
+            var effort by rememberSaveable { mutableStateOf<String?>(null) }
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                EFFORT_LEVELS.forEachIndexed { i, level ->
+                    SegmentedButton(
+                        selected = level == effort, enabled = canChange,
+                        onClick = { effort = level; vm.chats.chatCommand("/effort $level") },
+                        shape = SegmentedButtonDefaults.itemShape(i, EFFORT_LEVELS.size),
+                        label = { Text(effortLabel(level), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+            }
             SheetLabel("Mode")
             SheetGroup {
                 SheetRow("Mode: ${modeLabel(chat.mode)}", "Tap to switch to the next mode", enabled = canChange, clickLabel = "Switch mode", onClick ={ vm.chats.chatKey("BTab") }) { Text("Switch ⇄", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge) }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                SheetRow("Fast mode", "Faster replies on this model; tap to turn on or off", enabled = canChange, clickLabel = "Toggle fast mode", onClick = { vm.chats.chatCommand("/fast") }) { Text("Toggle", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge) }
             }
             SheetGroup {
                 // The row is the switch (one stop); without a callback a Switch drops its 48dp, so it is kept here.
