@@ -425,8 +425,6 @@ private fun Composer(vm: MainViewModel, working: Boolean, enabled: Boolean, onPh
     // Programmatic changes (chips, attach, clear) put the cursor at the end; a plain String field would keep the old position.
     fun setText(s: String) { field = androidx.compose.ui.text.input.TextFieldValue(s, androidx.compose.ui.text.TextRange(s.length)) }
     LaunchedEffect(session, text) { if (session.isNotEmpty()) vm.chats.setDraft(session, text) }
-    // The mic: dictated words are added after what is typed (ChatDictation.kt), never replacing it.
-    val dictation = rememberDictation(onText = { setText(mergeDictation(field.text, it)) }, onMessage = { vm.say(it) })
     // Files picked in the chat (see ChatScreen) upload in the background and show in the strip; Send adds them as [attached: path].
     val attachments by vm.chats.attachments.collectAsStateWithLifecycle()
     // Typing "/" suggests commands: the best match shows as faded text in the box, all matches as chips above it.
@@ -450,7 +448,6 @@ private fun Composer(vm: MainViewModel, working: Boolean, enabled: Boolean, onPh
         }
         if (askOpen) AskSessionSheet(vm, onClose = { askOpen = false })
         AttachmentStrip(attachments, onRemove = { vm.chats.removeAttachment(it) }, onRetry = { vm.chats.retryAttachment(it) })
-        DictationPartial(dictation)
         Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
             Row(Modifier.padding(start = 4.dp, end = 5.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 AttachButton(enabled, onPhotos = onPhotos, onFiles = onFiles, onCamera = onCamera)
@@ -461,7 +458,6 @@ private fun Composer(vm: MainViewModel, working: Boolean, enabled: Boolean, onPh
                         focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent, disabledBorderColor = Color.Transparent,
                     ),
                 )
-                DictationButton(dictation, enabled)
                 if (working) {
                     FilledIconButton(onClick = { vm.chats.interruptChat() }, modifier = Modifier.size(44.dp)) { Icon(Icons.Filled.Stop, contentDescription = "Stop Claude") }
                 }
