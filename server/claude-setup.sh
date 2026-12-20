@@ -1216,7 +1216,7 @@ do_push_categories() {
 
 # push-category <action|done> on|off
 do_push_category() {
-  [[ $# -eq 2 && ( "$1" == action || "$1" == done ) && ( "$2" == on || "$2" == off ) ]] || bad_args "usage: push-category <action|done> on|off"
+  [[ $# -eq 2 && ( "$1" == action || "$1" == "done" ) && ( "$2" == on || "$2" == off ) ]] || bad_args "usage: push-category <action|done> on|off"
   mkdir -p "$PUSH_OFF_DIR"
   if [[ "$2" == on ]]; then rm -f "$PUSH_OFF_DIR/$1"; else : >"$PUSH_OFF_DIR/$1"; fi
   do_push_categories

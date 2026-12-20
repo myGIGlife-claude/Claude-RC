@@ -266,7 +266,7 @@ case "$sub" in
     ((nargs == 2)) && [[ "${args[0]}" =~ $PROJECT_RE && ( "${args[1]}" == on || "${args[1]}" == off ) ]] || deny "$sub"
     ;;
   push-category)
-    ((nargs == 2)) && [[ ( "${args[0]}" == action || "${args[0]}" == done ) && ( "${args[1]}" == on || "${args[1]}" == off ) ]] || deny "$sub"
+    ((nargs == 2)) && [[ ( "${args[0]}" == action || "${args[0]}" == "done" ) && ( "${args[1]}" == on || "${args[1]}" == off ) ]] || deny "$sub"
     ;;
   push-notify-once)
     ((nargs == 1)) && [[ "${args[0]}" =~ $PROJECT_RE ]] || deny "$sub"
