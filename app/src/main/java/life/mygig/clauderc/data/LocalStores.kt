@@ -37,6 +37,8 @@ val Context.sessionWatchStore: DataStore<Preferences> by migratedStore("session_
 val Context.pushStore: DataStore<Preferences> by migratedStore("push")
 /** Half-typed chat messages, keyed by session name. */
 val Context.chatDraftsStore: DataStore<Preferences> by migratedStore("chat_drafts")
+/** Per session name: the token of what the chat showed when it was last opened (see ui/screens/ChatUnread.kt). */
+val Context.chatSeenStore: DataStore<Preferences> by migratedStore("chat_seen")
 /** The Add server dialog's draft. */
 val Context.hostDraftStore: DataStore<Preferences> by migratedStore("host_draft")
 /** The chat's speaker switch ("speak"). */

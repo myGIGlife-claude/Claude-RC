@@ -2,6 +2,7 @@ package life.mygig.clauderc
 
 import android.content.Intent
 import android.os.Bundle
+import android.net.Uri
 import android.os.SystemClock
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -11,12 +12,15 @@ import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
+import androidx.core.os.BundleCompat
 import androidx.fragment.app.FragmentActivity
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import life.mygig.clauderc.ui.AppLock
 import life.mygig.clauderc.ui.AppRoot
 import life.mygig.clauderc.ui.MainViewModel
+import life.mygig.clauderc.ui.vm.SharePayload
+import life.mygig.clauderc.ui.vm.parseShare
 import life.mygig.clauderc.widget.WidgetLink
 import life.mygig.clauderc.widget.WidgetTap
 import life.mygig.clauderc.widget.parseWidgetTap
@@ -35,7 +39,7 @@ class MainActivity : FragmentActivity(), AppLock {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // A recreated activity (rotation, restore) gets its launch intent again: that tap was handled.
-        if (savedInstanceState == null) widgetTap = takeWidgetTap(intent)
+        if (savedInstanceState == null) { widgetTap = takeWidgetTap(intent); takeShare(intent)?.let { vm.receiveShare(it) } }
         setContent { AppRoot(vm = vm, lock = this) }
     }
 
@@ -43,7 +47,20 @@ class MainActivity : FragmentActivity(), AppLock {
         super.onNewIntent(intent)
         setIntent(intent)
         widgetTap = takeWidgetTap(intent)
+        takeShare(intent)?.let { vm.receiveShare(it) }
     }
+
+    /** What another app shared (the view model waits for App lock before showing it); extras are removed so it is taken once. */
+    private fun takeShare(intent: Intent): SharePayload? = runCatching {
+        val uris = if (intent.action == Intent.ACTION_SEND_MULTIPLE)
+            BundleCompat.getParcelableArrayList(intent.extras ?: return@runCatching null, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        else listOfNotNull(intent.extras?.let { BundleCompat.getParcelable(it, Intent.EXTRA_STREAM, Uri::class.java) })
+        val p = parseShare(intent.action, intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(), uris.map { it.toString() })
+        intent.removeExtra(Intent.EXTRA_STREAM)
+        intent.removeExtra(Intent.EXTRA_TEXT)
+        intent.action = Intent.ACTION_MAIN
+        p
+    }.getOrNull()   // any app can start this activity with odd extras: ignored
 
     override fun onResume() {
         super.onResume()

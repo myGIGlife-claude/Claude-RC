@@ -35,11 +35,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import life.mygig.clauderc.ui.components.Stop
 import androidx.compose.material3.Button
@@ -114,10 +116,43 @@ fun ChatScreen(vm: MainViewModel, session: String) {
         try { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
         catch (_: Exception) { pickFiles.launch(arrayOf("image/*")) }
     }
+    // Camera: the photo goes to a cache file (path kept across a recreated activity) and then uploads like a picked one.
+    var cameraFile by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = cameraFile?.let { java.io.File(it) }
+        if (ok && f != null && f.length() > 0) vm.chats.attachFiles(resolver, listOf(CameraPhotos.uri(context, f)))
+        else { f?.delete(); cameraFile = null }
+    }
+    val uploads by vm.chats.attachments.collectAsStateWithLifecycle()
+    LaunchedEffect(uploads) {
+        val keep = uploads.filter { it.state != life.mygig.clauderc.ui.vm.AttachState.Ready }.map { it.uri }
+        cameraFile?.let { p -> if (uploads.any { java.io.File(p).name == android.net.Uri.parse(it.uri).lastPathSegment }) cameraFile = null }
+        CameraPhotos.cleanUp(context, keep, cameraFile)
+    }
+    val hasCamera = remember { CameraPhotos.available(context) }
+    val onCamera: (() -> Unit)? = if (hasCamera) ({
+        try {
+            val f = CameraPhotos.newFile(context)
+            cameraFile = f.absolutePath
+            takePhoto.launch(CameraPhotos.uri(context, f))
+        } catch (_: Exception) { cameraFile = null; vm.say("Couldn't open the camera.") }
+    }) else null
     // The speaker switch stays as the owner left it: across chats and app restarts, until tapped again.
     val voicePrefs = remember { vm.chats.voicePrefs }
     var speak by remember { mutableStateOf(voicePrefs.getBoolean("speak", false)) }
     var showControls by remember { mutableStateOf(false) }
+    // Search in this chat: the query, whether the bar is open, and which match (index into the matches) is shown.
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var matchAt by remember { mutableStateOf(0) }
+    val matches = remember(chat?.messages, query, searching) { if (searching) findMatches(chat?.messages.orEmpty(), query) else emptyList() }
+    val shownMatch = if (matches.isEmpty()) 0 else matchAt.coerceIn(0, matches.size - 1)
+    // Opening a chat, and every change while it is on screen, counts as seen (the list's dot).
+    val seen = remember { ChatSeen.of(context) }
+    val listed = vm.sessions.collectAsStateWithLifecycle().value.firstOrNull { it.name == session }
+    val listedGeneral = vm.general.chats.collectAsStateWithLifecycle().value.firstOrNull { it.session == session }
+    val seenToken = when { listed != null -> unreadToken(listed.preview); listedGeneral != null -> unreadToken(listedGeneral.preview, listedGeneral.updatedAt); else -> null }
+    LaunchedEffect(session, seenToken) { seenToken?.let { seen.mark(session, it) } }
     val voice = remember { ChatVoice(context, voicePrefs) { vm.say(it) } }
     DisposableEffect(voice) { onDispose { voice.shutdown() } }
     // The history poll runs only while this screen is shown (App lock's screen replaces it, so it stops there too).
@@ -195,6 +230,9 @@ fun ChatScreen(vm: MainViewModel, session: String) {
                             tint = if (starredChat) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                         )
                     }
+                    IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
+                        Icon(Icons.Filled.Search, contentDescription = "Search this chat", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     val showWorkers = !general && (st?.scriptApi ?: 0) >= life.mygig.clauderc.api.Updates.MIN_SCRIPT_API
                     chat?.let { c ->
                         if (showWorkers) IconButton(onClick = { showCluster = true; vm.team.loadChatWorkers(); vm.webHosts.loadChatHosts() }) {
@@ -215,18 +253,23 @@ fun ChatScreen(vm: MainViewModel, session: String) {
                     val permsOpen by vm.chats.permissionsOpen.collectAsStateWithLifecycle()
                     if (permsOpen) PermissionsSheet(vm, onClose = { vm.chats.clearPermissions() })
                 }
+                if (searching) ChatSearchBar(
+                    query, { query = it; matchAt = 0 }, matches.size, shownMatch,
+                    onStep = { d -> if (matches.isNotEmpty()) matchAt = (shownMatch + d + matches.size) % matches.size },
+                    onClose = { searching = false; query = "" },
+                )
                 val notice by vm.chatNotice.collectAsStateWithLifecycle()
                 notice?.let { n ->
                     Surface(color = MaterialTheme.colorScheme.inverseSurface, modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().clickable(onClickLabel = "Dismiss", role = Role.Button) { vm.clearChatNotice() }) {
                         Text(n, color = MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
                     }
                 }
-                androidx.compose.runtime.key(vm.chats.chatSession.collectAsStateWithLifecycle().value) { Messages(vm, voice, chat?.messages.orEmpty(), pending, Modifier.weight(1f)) }
+                androidx.compose.runtime.key(vm.chats.chatSession.collectAsStateWithLifecycle().value) { Messages(vm, voice, chat?.messages.orEmpty(), pending, Modifier.weight(1f), matches, shownMatch) }
                 chat?.takeIf { it.waiting }?.let { c -> c.ask?.takeIf { it.isNotEmpty() }?.let { AskCard(vm, it, busy == null) } ?: PromptCard(vm, c.screen.orEmpty(), busy == null) }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp)) }
                 Composer(
                     vm, working = chat?.busy == true, enabled = busy == null && chat != null,
-                    onPhotos = { launchPhotos() }, onFiles = { pickFiles.launch(arrayOf("*/*")) },
+                    onPhotos = { launchPhotos() }, onFiles = { pickFiles.launch(arrayOf("*/*")) }, onCamera = onCamera,
                 )
             }
           }
@@ -251,9 +294,12 @@ private fun rows(messages: List<ChatMessage>, pending: List<String>): List<Row0>
 }
 
 @Composable
-private fun Messages(vm: MainViewModel, voice: ChatVoice, messages: List<ChatMessage>, pending: List<String>, modifier: Modifier) {
+private fun Messages(vm: MainViewModel, voice: ChatVoice, messages: List<ChatMessage>, pending: List<String>, modifier: Modifier, matches: List<Int> = emptyList(), shownMatch: Int = 0) {
     val state = rememberLazyListState()
     val list = remember(messages, pending) { rows(messages, pending) }
+    // Search: row of each matching message; the shown one is scrolled to and tinted stronger, the others lightly.
+    val matchRows = remember(list, matches) { matches.map { i -> list.indexOfFirst { it is Row0.Msg && it.m === messages[i] } } }
+    LaunchedEffect(matches, shownMatch) { matchRows.getOrNull(shownMatch)?.takeIf { it >= 0 }?.let { state.animateScrollToItem(it) } }
     var open by remember { mutableStateOf(setOf<String>()) }
     var landed by remember { mutableStateOf(false) }   // first load jumps to the bottom; later messages scroll
     LaunchedEffect(list.size) {
@@ -266,7 +312,9 @@ private fun Messages(vm: MainViewModel, voice: ChatVoice, messages: List<ChatMes
     val replyMax = if (wide) 560.dp else 340.dp
     LazyColumn(modifier.fillMaxWidth(), state = state, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (list.isEmpty()) item { Text("No messages yet in this conversation.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        items(list, key = { r -> when (r) { is Row0.Msg -> "m-" + r.m.id + r.m.text.hashCode(); is Row0.Steps -> "s-" + r.key } }) { r ->
+        itemsIndexed(list, key = { _, r -> when (r) { is Row0.Msg -> "m-" + r.m.id + r.m.text.hashCode(); is Row0.Steps -> "s-" + r.key } }) { at, r ->
+          val hit = matchRows.indexOf(at)
+          Box(if (hit < 0) Modifier else Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = if (hit == shownMatch) 0.22f else 0.08f), RoundedCornerShape(16.dp))) {
             when (r) {
                 is Row0.Steps -> {
                     val expanded = r.key in open
@@ -323,6 +371,7 @@ private fun Messages(vm: MainViewModel, voice: ChatVoice, messages: List<ChatMes
                     }
                 }
             }
+          }
         }
     }
 }
@@ -398,7 +447,7 @@ private fun PromptCard(vm: MainViewModel, screen: String, enabled: Boolean) {
 }
 
 @Composable
-private fun Composer(vm: MainViewModel, working: Boolean, enabled: Boolean, onPhotos: () -> Unit, onFiles: () -> Unit) {
+private fun Composer(vm: MainViewModel, working: Boolean, enabled: Boolean, onPhotos: () -> Unit, onFiles: () -> Unit, onCamera: (() -> Unit)?) {
     val session = vm.chats.chatSession.value.orEmpty()
     var field by remember(session) { vm.chats.draft(session).let { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(it, androidx.compose.ui.text.TextRange(it.length))) } }
     val text = field.text
@@ -430,7 +479,7 @@ private fun Composer(vm: MainViewModel, working: Boolean, enabled: Boolean, onPh
         AttachmentStrip(attachments, onRemove = { vm.chats.removeAttachment(it) }, onRetry = { vm.chats.retryAttachment(it) })
         Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
             Row(Modifier.padding(start = 4.dp, end = 5.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                AttachButton(enabled, onPhotos = onPhotos, onFiles = onFiles)
+                AttachButton(enabled, onPhotos = onPhotos, onFiles = onFiles, onCamera = onCamera)
                 OutlinedTextField(
                     value = field, onValueChange = { field = it }, visualTransformation = GhostText(ghost, ghostColor), placeholder = { Text("Message Claude") },
                     modifier = Modifier.weight(1f), maxLines = 6, shape = RoundedCornerShape(22.dp),

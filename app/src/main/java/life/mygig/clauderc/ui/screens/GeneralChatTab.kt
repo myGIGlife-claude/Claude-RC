@@ -201,6 +201,7 @@ private fun GeneralChatRow(
                     color = if (waiting) MaterialTheme.statusColors.warnText else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
+            UnreadDot(c.session, unreadToken(c.preview, c.updatedAt), show = c.running)
             Text(time, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More for $title") }

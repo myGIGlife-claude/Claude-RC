@@ -298,6 +298,7 @@ private fun SessionRow(s: Session, queueChip: QueueChip?, onOpen: () -> Unit, ac
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(s.project, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    UnreadDot(s.name, unreadToken(s.preview))
                     if (s.starred) Icon(Icons.Filled.Star, contentDescription = "In the auto-continue queue", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                     queueChip?.let { QueueStateChip(it) }
                 }
