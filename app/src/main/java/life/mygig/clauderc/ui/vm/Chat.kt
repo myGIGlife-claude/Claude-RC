@@ -17,6 +17,7 @@ import life.mygig.clauderc.api.AskQuestion
 import life.mygig.clauderc.api.CHAT_WATCH_MIN_SCRIPT_API
 import life.mygig.clauderc.api.Codes
 import life.mygig.clauderc.api.ChatCommand
+import life.mygig.clauderc.api.ChatChanges
 import life.mygig.clauderc.api.ChatData
 import life.mygig.clauderc.api.ChatLogEntry
 import life.mygig.clauderc.api.LauncherApi
@@ -84,6 +85,8 @@ class ChatController(
         _chatSession.value = session
         _chatPending.value = queuedBySession[session].orEmpty()
         _chat.value = null
+        _changes.value = null
+        _changesOpen.value = false
         _chatCommands.value = emptyList()
         _chatError.value = null
         chatPoller?.cancel()
@@ -111,6 +114,8 @@ class ChatController(
         _chatPending.value = emptyList()
         _chatSession.value = null
         _chat.value = null
+        _changes.value = null
+        _changesOpen.value = false
         onClose()
     }
 
@@ -213,6 +218,18 @@ class ChatController(
             }
             setChat(session, h)
         }
+    }
+
+    /** Files changed in the open chat's folder (memory only), loaded when its Changes sheet opens or is refreshed. */
+    private val _changes = MutableStateFlow<ChatChanges?>(null)
+    val changes = _changes.asStateFlow()
+    private val _changesOpen = MutableStateFlow(false)
+    val changesOpen = _changesOpen.asStateFlow()
+    fun openChanges() { _changesOpen.value = true }
+    fun closeChanges() { _changesOpen.value = false }
+    fun loadChanges() {
+        val session = _chatSession.value ?: return
+        tools.action("Loading changes…") { val c = api.chatChanges(session); if (_chatSession.value == session) _changes.value = c }
     }
 
     /** The open chat's permission rules (user, project and local settings), loaded when its Permissions sheet opens. */

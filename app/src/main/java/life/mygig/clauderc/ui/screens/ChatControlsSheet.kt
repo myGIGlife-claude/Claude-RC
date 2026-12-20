@@ -59,7 +59,7 @@ internal fun modeLabel(mode: String): String = when (mode) { "auto" -> "Auto"; "
 @Composable
 fun ChatControlsSheet(
     vm: MainViewModel, chat: ChatData, canChange: Boolean, speak: Boolean, onSpeak: (Boolean) -> Unit,
-    showWorkers: Boolean, onWorkers: () -> Unit, onClose: () -> Unit,
+    showWorkers: Boolean, onWorkers: () -> Unit, onClose: () -> Unit, showChanges: Boolean = false,
 ) {
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onClose,
@@ -112,6 +112,10 @@ fun ChatControlsSheet(
                 }) { Text("Copy", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge) }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 SheetRow("Permissions", "What Claude may do without asking", clickLabel = "Open permissions", onClick = { onClose(); vm.chats.openPermissions() }) { RowChevron() }
+                if (showChanges) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    SheetRow("Changes", "Files Claude changed in this folder", clickLabel = "Open changes", onClick = { onClose(); vm.chats.openChanges() }) { RowChevron() }
+                }
                 if (showWorkers) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     SheetRow("Workers & servers", "Accounts and servers this chat can use", clickLabel = "Open workers and servers", onClick = { onClose(); onWorkers() }) { RowChevron() }
