@@ -62,7 +62,7 @@ internal fun modeLabel(mode: String): String = when (mode) { "auto" -> "Auto"; "
 @Composable
 fun ChatControlsSheet(
     vm: MainViewModel, chat: ChatData, canChange: Boolean, speak: Boolean, onSpeak: (Boolean) -> Unit,
-    showWorkers: Boolean, onWorkers: () -> Unit, onNotifyOnce: (() -> Unit)? = null, onClose: () -> Unit,
+    showWorkers: Boolean, onWorkers: () -> Unit, onNotifyOnce: (() -> Unit)? = null, onClose: () -> Unit, showChanges: Boolean = false,
 ) {
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onClose,
@@ -120,6 +120,10 @@ fun ChatControlsSheet(
                     SheetRow("Notify me when this finishes", "One push when Claude is done, even if finished alerts are off", clickLabel = "Notify me when this finishes", onClick = { onNotifyOnce(); onClose() }) {
                         Icon(Icons.Filled.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     }
+                }
+                if (showChanges) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    SheetRow("Changes", "Files Claude changed in this folder", clickLabel = "Open changes", onClick = { onClose(); vm.chats.openChanges() }) { RowChevron() }
                 }
                 if (showWorkers) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
