@@ -182,6 +182,57 @@ check "restart refuses -x" "$(jqt '.error.code=="forbidden"')"
 api "start nope"
 check "start missing folder" "$(jqt '.error.code=="invalid_name"')"
 
+echo "chat-fork"
+touch "$HOME/.claude/projects/${D2//[\/.]/-}/$SID.jsonl"
+api "chat-fork demo-app2"
+check "fork answers <session>-fork-1, forked from the live conversation" "$(jqa --arg s "$SID" '.ok and .data.session=="demo-app2-fork-1" and .data.forked_from==$s')"
+tmux list-panes -t "=demo-app2-fork-1" -F '#{pane_start_command}' | grep -q -- "--remote-control demo-app2-fork-1 --resume $SID --fork-session"; check "fork runs claude --resume <id> --fork-session" $?
+[[ "$(tmux display-message -p -t "=demo-app2-fork-1:" '#{pane_current_path}')" == "$D2" ]]; check "fork runs in the same folder" $?
+tmux has-session -t "=demo-app2" 2>/dev/null; check "the original session keeps running" $?
+api "chat-fork demo-app2-fork-1"
+check "a fork of a fork is <base>-fork-2" "$(jqt '.ok and .data.session=="demo-app2-fork-2"')"
+# The fork's Claude reports its own (new) conversation: restart and the chat follow it, not the folder's newest file.
+FID=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee; mkdir -p "$HOME/.claude/sessions"
+echo '{}' >"$HOME/.claude/projects/${D2//[\/.]/-}/$FID.jsonl"; touch -d '-1 min' "$HOME/.claude/projects/${D2//[\/.]/-}/$FID.jsonl"
+jq -nc --arg s "$FID" '{sessionId:$s}' >"$HOME/.claude/sessions/$(tmux display-message -p -t "=demo-app2-fork-2:" '#{pane_pid}').json"
+api "restart demo-app2-fork-2"
+check "restarting a fork keeps its name and resumes its own conversation" "$(jqa --arg f "$FID" '.ok and .data.session=="demo-app2-fork-2" and .data.conversation==$f')"
+api "restart demo-app2-fork-1"
+check "...another session in that folder still gets the folder's newest" "$(jqa --arg s "$SID" '.ok and .data.session=="demo-app2-fork-1" and .data.conversation==$s')"
+for bad in "chat-fork" "chat-fork a b" "chat-fork ../x" "chat-fork -x"; do
+  api "$bad"; check "chat-fork refuses '$bad'" "$(jqt '.error.code=="forbidden"')"
+done
+api "chat-fork nope"
+check "chat-fork of a missing session" "$(jqt '.error.code=="invalid_name"')"
+mkdir -p "$HOME/projects/noconv"; tmux new-session -d -s noconv -c "$HOME/projects/noconv" "sleep 1000"
+api "chat-fork noconv"
+check "chat-fork with no conversation yet" "$(jqt '.error.code=="no_conversation"')"
+tmux kill-session -t =noconv; rm -rf "$HOME/projects/noconv" "$HOME/.claude/projects/${D2//[\/.]/-}/$FID.jsonl"
+tmux kill-session -t =demo-app2-fork-1; tmux kill-session -t =demo-app2-fork-2
+
+echo "session-worktree"
+WTP="$HOME/projects/wtp"; mkdir -p "$WTP" && git -C "$WTP" init -q && git -C "$WTP" commit -q --allow-empty -m init
+api "session-worktree wtp"
+WTS="$(jq -r '.data.session // empty' <<<"$OUT")"
+check "worktree: session wtp-wt-<6 hex> on branch wt/<same>" "$(jqt '.ok and (.data.session|test("^wtp-wt-[0-9a-f]{6}$")) and .data.branch==("wt/" + (.data.session|ltrimstr("wtp-wt-"))) and .data.path==("'"$HOME"'/projects/" + .data.session)')"
+[[ -n "$WTS" && "$(git -C "$HOME/projects/$WTS" rev-parse --abbrev-ref HEAD)" == "wt/${WTS#wtp-wt-}" ]]; check "worktree: git worktree on the new branch" $?
+git -C "$WTP" worktree list | grep -q "/projects/$WTS "; check "worktree: registered with the project" $?
+[[ "$(tmux display-message -p -t "=$WTS:" '#{pane_current_path}' 2>/dev/null)" == "$(cd "$HOME/projects/$WTS" 2>/dev/null && pwd -P)" ]]; check "worktree: the session runs in it" $?
+mkdir -p "$HOME/projects/plain"
+api "session-worktree plain"
+check "worktree refuses a folder that isn't a git repo" "$(jqt '.error.code=="invalid_name"')"
+api "session-worktree nope"
+check "worktree refuses a missing project" "$(jqt '.error.code=="invalid_name"')"
+LONGP="$(printf 'w%.0s' {1..95})"; git init -q "$HOME/projects/$LONGP"
+api "session-worktree $LONGP"
+check "worktree refuses a name that gets too long" "$(jqt '.error.code=="invalid_name" and (.error.message|test("too long"))')"
+rm -rf "${HOME:?}/projects/$LONGP"
+for bad in "session-worktree" "session-worktree a b" "session-worktree ../x" "session-worktree -x" "session-worktree a/b"; do
+  api "$bad"; check "session-worktree refuses '$bad'" "$(jqt '.error.code=="forbidden"')"
+done
+[[ -n "$WTS" ]] && tmux kill-session -t "=$WTS"; rm -rf "$HOME/projects/plain"
+"$HOME/.local/bin/claude-autostart" save >/dev/null 2>&1
+
 echo "open"
 mkdir -p "$HOME/projects/demo-app" && git -C "$HOME/projects/demo-app" init -q &&
   git -C "$HOME/projects/demo-app" remote add origin https://github.com/someone-else/demo-app.git

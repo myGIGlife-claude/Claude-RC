@@ -246,6 +246,7 @@ fun ChatScreen(vm: MainViewModel, session: String) {
                                 showWorkers = showWorkers, onWorkers = { showCluster = true; vm.team.loadChatWorkers(); vm.webHosts.loadChatHosts() },
                                 onNotifyOnce = if ((st?.scriptApi ?: 0) >= life.mygig.clauderc.api.PUSH_CATEGORIES_MIN_SCRIPT_API) ({ vm.push.notifyOnce(session) }) else null,
                                 onClose = { showControls = false },
+                                onFork = if (!general && (st?.scriptApi ?: 0) >= life.mygig.clauderc.api.FORK_MIN_SCRIPT_API) ({ vm.forkChat(session) }) else null,
                                 showChanges = (st?.scriptApi ?: 0) >= life.mygig.clauderc.api.CHANGES_MIN_SCRIPT_API,
                             )
                         }

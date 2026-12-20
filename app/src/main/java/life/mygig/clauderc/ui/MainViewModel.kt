@@ -739,6 +739,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refreshSessions(); refreshRepos(false)
     }
 
+    /** Fork the open chat: a new session continuing the same conversation, opened in its place (the original keeps running). */
+    fun forkChat(session: String) = action("Forking the chat…") {
+        val s = api.chatFork(session).session
+        say("Forked into $s")
+        refreshSessions()
+        chats.openChat(s)
+    }
+
+    /** A new git worktree of [project] with its own session, opened in the chat. */
+    fun startInWorktree(project: String) = action("Making a worktree of $project…") {
+        val s = api.sessionWorktree(project).session
+        say("Claude started in a new worktree: $s")
+        refreshSessions(); refreshRepos(false)
+        chats.openChat(s)
+    }
+
     /** [target] is a project or tmux session name; the server accepts either. */
     fun stopProject(target: String) = action("Stopping $target…") {
         val r = api.stop(target)

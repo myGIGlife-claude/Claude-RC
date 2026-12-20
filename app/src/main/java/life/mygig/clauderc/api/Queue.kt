@@ -13,6 +13,9 @@ const val QUEUE_MIN_SCRIPT_API = 53
 /** The copy-* actions (Copy between servers, docs/copy-design.md) arrived with server script API 58; both servers need it. */
 const val COPY_MIN_SCRIPT_API = 58
 
+/** chat-fork and session-worktree arrived with server script API 59. */
+const val FORK_MIN_SCRIPT_API = 61
+
 /** chat-watch (long-poll for the open chat) arrived with server script API 57; older servers are polled with chat-history. */
 const val CHAT_WATCH_MIN_SCRIPT_API = 57
 

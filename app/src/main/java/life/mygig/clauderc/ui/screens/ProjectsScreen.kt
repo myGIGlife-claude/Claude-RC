@@ -178,6 +178,8 @@ private fun RepoActions(vm: MainViewModel, repo: Repo, onDismiss: () -> Unit) {
     var ask by remember { mutableStateOf<Ask?>(null) }
     var newName by remember { mutableStateOf(repo.name) }
     var typed by remember { mutableStateOf("") }
+    val st by vm.status.collectAsStateWithLifecycle()
+    val canWorktree = repo.local && !repo.cloning && (st?.scriptApi ?: 0) >= life.mygig.clauderc.api.FORK_MIN_SCRIPT_API
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(repo.fullName) },
@@ -208,6 +210,10 @@ private fun RepoActions(vm: MainViewModel, repo: Repo, onDismiss: () -> Unit) {
                     OutlinedButton(onClick = { vm.loadTail(repo.name); onDismiss() }, modifier = Modifier.fillMaxWidth()) {
                         Text("Terminal")
                     }
+                }
+                // A separate checkout on its own branch (wt/<id>), so a second Claude can work without touching this one.
+                if (canWorktree) OutlinedButton(onClick = { vm.startInWorktree(repo.name); onDismiss() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Start in a new worktree")
                 }
                 TextButton(onClick = { openUrl(context, "https://github.com/${repo.fullName}") }) {
                     Text("Open on GitHub")
