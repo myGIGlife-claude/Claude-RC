@@ -68,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -244,6 +245,7 @@ fun ChatScreen(vm: MainViewModel, session: String) {
                                 vm, c, canChange = busy == null, speak = speak, onSpeak = { speak = it },
                                 showWorkers = showWorkers, onWorkers = { showCluster = true; vm.team.loadChatWorkers(); vm.webHosts.loadChatHosts() },
                                 onClose = { showControls = false },
+                                showChanges = (st?.scriptApi ?: 0) >= life.mygig.clauderc.api.CHANGES_MIN_SCRIPT_API,
                             )
                         }
                     }
@@ -251,6 +253,8 @@ fun ChatScreen(vm: MainViewModel, session: String) {
                     if (showCluster) ChatClusterSheet(vm, onClose = { showCluster = false })
                     val permsOpen by vm.chats.permissionsOpen.collectAsStateWithLifecycle()
                     if (permsOpen) PermissionsSheet(vm, onClose = { vm.chats.clearPermissions() })
+                    val changesOpen by vm.chats.changesOpen.collectAsStateWithLifecycle()
+                    if (changesOpen) ChangesSheet(vm, onClose = { vm.chats.closeChanges() })
                 }
                 if (searching) ChatSearchBar(
                     query, { query = it; matchAt = 0 }, matches.size, shownMatch,
@@ -262,6 +266,11 @@ fun ChatScreen(vm: MainViewModel, session: String) {
                     Surface(color = MaterialTheme.colorScheme.inverseSurface, modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().clickable(onClickLabel = "Dismiss", role = Role.Button) { vm.clearChatNotice() }) {
                         Text(n, color = MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
                     }
+                }
+                chat?.todos?.takeIf { it.isNotEmpty() }?.let { todos ->
+                    var showTodos by rememberSaveable { mutableStateOf(false) }
+                    TodoChip(todos) { showTodos = true }
+                    if (showTodos) TodoSheet(todos, onClose = { showTodos = false })
                 }
                 androidx.compose.runtime.key(vm.chats.chatSession.collectAsStateWithLifecycle().value) { Messages(vm, voice, chat?.messages.orEmpty(), pending, Modifier.weight(1f), matches, shownMatch) }
                 chat?.takeIf { it.waiting }?.let { c -> c.ask?.takeIf { it.isNotEmpty() }?.let { AskCard(vm, it, busy == null) } ?: PromptCard(vm, c.screen.orEmpty(), busy == null) }
@@ -329,6 +338,7 @@ private fun Messages(vm: MainViewModel, voice: ChatVoice, messages: List<ChatMes
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                         )
                         if (expanded) r.items.forEach { t ->
+                            if (t.tool != null) ToolCard(t.id, t.tool) else
                             Text(t.text, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, modifier = Modifier.padding(start = 12.dp))
                         }
                     }
