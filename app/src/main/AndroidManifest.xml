@@ -8,12 +8,17 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Opens the installer for a downloaded app update; Android asks the user first. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Chat dictation (the mic in the composer); asked for the first time it is tapped. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Needed on Android 11+ to find and launch the Claude app. -->
     <queries>
         <package android:name="com.anthropic.claude" />
         <!-- Voice: reading replies aloud. -->
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+        <!-- Chat dictation: the phone's speech service, or its speech screen as the fallback. -->
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH" /></intent>
     </queries>
 
     <application
@@ -58,6 +63,14 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_usage_info" />
         </receiver>
+        <!-- Chat camera: lets the camera app write the new photo into cacheDir/camera/ (nothing else is shared). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/camera_paths" />
+        </provider>
         <service android:name=".notify.PushService" android:exported="false">
             <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
         </service>
