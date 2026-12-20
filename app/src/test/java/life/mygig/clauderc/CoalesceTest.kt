@@ -19,6 +19,7 @@ class CoalesceTest {
         assertTrue(coalescable("queue-status", null))
         assertTrue(coalescable("chat-history app", NO_PIN))
         assertTrue(coalescable("chat-commands app", NO_PIN))
+        assertTrue(coalescable("chat-changes app", NO_PIN))
     }
 
     @Test fun writesNeverShare() {

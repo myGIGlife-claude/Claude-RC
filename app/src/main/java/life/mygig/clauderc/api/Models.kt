@@ -4,6 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 
 @Serializable
 data class StatusData(
@@ -295,6 +296,65 @@ data class ChatMessage(
     val id: String = "", val role: String = "assistant", val text: String = "", val ts: String? = null,
     /** role "file": paths of files Claude sent. */
     val files: List<String> = emptyList(),
+    /** role "tool" (SCRIPT_API 59, only the newest 50 tool rows): what the tool was called with and, maybe, its result. */
+    val tool: ToolInfo? = null,
+)
+
+/**
+ * One tool call (docs/activity-design.md). [input] holds only the server's whitelisted keys (command, file_path,
+ * pattern, old_string, new_string, content, edits, …), each capped, so it stays a free-form object.
+ */
+@Serializable
+data class ToolInfo(
+    val name: String = "",
+    val input: JsonObject = JsonObject(emptyMap()),
+    val result: ToolResult? = null,
+)
+
+/** [text] only for Bash, Grep, Glob and Task/Agent (first 1000 chars, [cut] if longer); other tools send just [error] and [lines]. */
+@Serializable
+data class ToolResult(
+    val text: String? = null,
+    val cut: Boolean = false,
+    val error: Boolean = false,
+    val lines: Int = 0,
+)
+
+/** One entry of Claude's newest TodoWrite list; [status] is pending, in_progress or completed. */
+@Serializable
+data class TodoItem(
+    val content: String = "",
+    val status: String = "pending",
+    /** The "doing it now" wording (activeForm). */
+    val active: String? = null,
+)
+
+/** chat-changes (SCRIPT_API 59): uncommitted changes in the session's folder against HEAD. [git] false = not a repository. */
+@Serializable
+data class ChatChanges(
+    val session: String = "",
+    val dir: String = "",
+    val git: Boolean = false,
+    val branch: String = "",
+    val stat: String = "",
+    val files: List<ChangedFile> = emptyList(),
+    /** Names only, at most 50. */
+    val untracked: List<String> = emptyList(),
+    /** The 200 KB total patch cap was hit: some files have no patch. */
+    @SerialName("cut_total") val cutTotal: Boolean = false,
+)
+
+/** [hidden] = a secret-looking path (.env, *.pem, *.key, credentials…): no patch is sent. */
+@Serializable
+data class ChangedFile(
+    val path: String = "",
+    val added: Int = 0,
+    val removed: Int = 0,
+    val binary: Boolean = false,
+    val hidden: Boolean = false,
+    val patch: String? = null,
+    /** Over the per-file cap: stat only. */
+    val cut: Boolean = false,
 )
 
 @Serializable
@@ -359,6 +419,8 @@ data class ChatData(
     val changed: Boolean = true,
     /** chat-watch: the server's watcher slots are busy; ask again in a few seconds. */
     val retry: Boolean = false,
+    /** Claude's newest todo list (TodoWrite), max 30 items; null when there is none or the server predates SCRIPT_API 59. */
+    val todos: List<TodoItem>? = null,
 )
 
 @Serializable
