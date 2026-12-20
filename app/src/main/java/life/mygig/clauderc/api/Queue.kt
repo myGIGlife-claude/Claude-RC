@@ -14,7 +14,7 @@ const val QUEUE_MIN_SCRIPT_API = 53
 const val COPY_MIN_SCRIPT_API = 58
 
 /** chat-fork and session-worktree arrived with server script API 59. */
-const val FORK_MIN_SCRIPT_API = 59
+const val FORK_MIN_SCRIPT_API = 61
 
 /** chat-watch (long-poll for the open chat) arrived with server script API 57; older servers are polled with chat-history. */
 const val CHAT_WATCH_MIN_SCRIPT_API = 57
