@@ -2342,7 +2342,14 @@ api "push-config"; check "push-config hands the app its ids" "$(jqt '.data.confi
 api "push-session demo-app on"; check "push-session on" "$(jqt '.ok and .data.push_done')"
 api "sessions"; check "sessions carry push_done" "$(jqt '.ok and (.data.sessions | all(has("push_done")))')"
 api "push-session demo-app maybe"; check "push-session refuses other words" "$(jqt '.ok == false')"
-api "push-session demo-app off"; [[ ! -e "$HOME/.config/claude-launcher/push-done/demo-app" ]]; check "push-session off" $?
+api "push-categories"; check "push-categories: both on by default" "$(jqt '.ok and .data.action and .data.done')"
+api "push-category done off"; check "push-category done off" "$(jqt '.ok and .data.action and (.data.done | not)')"
+api "push-category bogus off"; check "push-category refuses other names" "$(jqt '.ok == false')"
+api "push-category done on"; check "push-category done on" "$(jqt '.ok and .data.done')"
+api "push-notify-once demo-app"; [[ -e "$HOME/.config/claude-launcher/push-once/demo-app" ]]; check "push-notify-once leaves a marker" $?
+api "push-notify-once ../x"; check "push-notify-once refuses a bad name" "$(jqt '.ok == false')"
+rm -f "$HOME/.config/claude-launcher/push-once/demo-app"
+api "push-session demo-app off";[[ ! -e "$HOME/.config/claude-launcher/push-done/demo-app" ]]; check "push-session off" $?
 echo '{"theme":"dark"}' >"$HOME/.claude/settings.json"
 api "status"; check "status installs the push hooks" "$(jq -e '.theme == "dark" and (.hooks.Notification[0].hooks[0].command | endswith("claude-push")) and (.hooks.Stop | length) == 1' "$HOME/.claude/settings.json" >/dev/null 2>&1; echo $?)"
 api "status"; check "push hooks are added once" "$(jq -e '(.hooks.Notification | length) == 1 and (.hooks.Stop | length) == 1' "$HOME/.claude/settings.json" >/dev/null 2>&1; echo $?)"

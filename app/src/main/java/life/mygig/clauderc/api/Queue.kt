@@ -16,6 +16,9 @@ const val COPY_MIN_SCRIPT_API = 58
 /** chat-watch (long-poll for the open chat) arrived with server script API 57; older servers are polled with chat-history. */
 const val CHAT_WATCH_MIN_SCRIPT_API = 57
 
+/** push-categories / push-category / push-notify-once arrived with server script API 59; older servers hide those switches. */
+const val PUSH_CATEGORIES_MIN_SCRIPT_API = 59
+
 /** Usage of the owner's account as the server last saw it (null = unknown). */
 @Serializable
 data class QueueUsage(
