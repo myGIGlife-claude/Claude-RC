@@ -1,6 +1,11 @@
 package life.mygig.clauderc.ui.screens
 
+import android.content.ClipData
 import androidx.compose.foundation.clickable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -54,7 +59,7 @@ internal fun modeLabel(mode: String): String = when (mode) { "auto" -> "Auto"; "
 @Composable
 fun ChatControlsSheet(
     vm: MainViewModel, chat: ChatData, canChange: Boolean, speak: Boolean, onSpeak: (Boolean) -> Unit,
-    showWorkers: Boolean, onWorkers: () -> Unit, onClose: () -> Unit, onFork: (() -> Unit)? = null,
+    showWorkers: Boolean, onWorkers: () -> Unit, onClose: () -> Unit, onFork: (() -> Unit)? = null, showChanges: Boolean = false,
 ) {
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onClose,
@@ -100,7 +105,17 @@ fun ChatControlsSheet(
                     Switch(checked = speak, onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize().clearAndSetSemantics {})
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                val clipboard = LocalClipboard.current
+                val scope = rememberCoroutineScope()
+                SheetRow("Copy conversation", "Everything loaded in this chat, as plain text", clickLabel = "Copy conversation", onClick = {
+                    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("conversation", conversationText(chat.messages)))); onClose() }
+                }) { Text("Copy", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge) }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 SheetRow("Permissions", "What Claude may do without asking", clickLabel = "Open permissions", onClick = { onClose(); vm.chats.openPermissions() }) { RowChevron() }
+                if (showChanges) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    SheetRow("Changes", "Files Claude changed in this folder", clickLabel = "Open changes", onClick = { onClose(); vm.chats.openChanges() }) { RowChevron() }
+                }
                 if (showWorkers) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     SheetRow("Workers & servers", "Accounts and servers this chat can use", clickLabel = "Open workers and servers", onClick = { onClose(); onWorkers() }) { RowChevron() }

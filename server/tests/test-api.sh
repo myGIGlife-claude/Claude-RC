@@ -825,7 +825,7 @@ cat >"$TD/99999999-0000-0000-0000-000000000000.jsonl" <<'JL'
 {"type":"user","uuid":"u1","timestamp":"2026-09-29T10:00:00Z","message":{"role":"user","content":"Add a forecast screen"}}
 {"type":"user","uuid":"u0","timestamp":"2026-09-29T10:00:01Z","message":{"role":"user","content":"<command-name>/clear</command-name>"}}
 {"type":"assistant","uuid":"a1","timestamp":"2026-09-29T10:00:05Z","message":{"role":"assistant","content":[{"type":"text","text":"On it."},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}
-{"type":"user","uuid":"u2","timestamp":"2026-09-29T10:00:09Z","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}
+{"type":"user","uuid":"u2","timestamp":"2026-09-29T10:00:09Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}
 {"type":"attachment","uuid":"q1","timestamp":"2026-09-29T10:00:10Z","attachment":{"type":"queued_command","prompt":"also add tests"}}
 JL
 touch "$TD/99999999-0000-0000-0000-000000000000.jsonl"
@@ -833,6 +833,30 @@ api "chat-history demo-app2" "482913"
 check "chat history: your text, Claude's text, tool lines, messages sent mid-turn; a slash command shown as typed; other system lines left out" "$(jqt '.ok and ([.data.messages[] | .role] == ["user","user","assistant","tool","user"]) and .data.messages[0].text=="Add a forecast screen" and .data.messages[1].text=="/clear" and .data.messages[3].text=="Bash: npm test" and .data.messages[4].text=="also add tests"')"
 printf '%s\n' '{"type":"user","uuid":"b1","timestamp":"2026-09-29T10:00:11Z","message":{"role":"user","content":"<bash-input>echo hello</bash-input>"}}' '{"type":"user","uuid":"b2","timestamp":"2026-09-29T10:00:12Z","message":{"role":"user","content":"<bash-stdout>hello</bash-stdout><bash-stderr></bash-stderr>"}}' >>"$TD/99999999-0000-0000-0000-000000000000.jsonl"
 api "chat-history demo-app2" "482913"; check "chat history: a ! command shows as typed, then its output" "$(jqt '.data.messages[-2].text=="!echo hello" and .data.messages[-2].role=="user" and (.data.messages[-1].text|contains("hello"))')"
+# SCRIPT_API 59: tool rows carry an optional `tool` object; `text` and the rest of the row are unchanged.
+check "the Bash tool row is unchanged apart from the tool object" "$(jqt '.data.messages[3] | del(.tool) == {id:"a1-t1",role:"tool",ts:"2026-09-29T10:00:05Z",text:"Bash: npm test"}')"
+check "...and its tool object has the name, command and joined output" "$(jqt '.data.messages[3].tool | .name=="Bash" and .input=={command:"npm test"} and .result=={error:false,lines:1,text:"ok",cut:false}')"
+check "no tool_result rows or helper ids leak" "$(jqt '[.data.messages[] | select(.role=="tool_result" or has("rid") or has("tid") or has("out"))] == []')"
+check "todos null without a TodoWrite" "$(jqt '.data | has("todos") and .todos == null')"
+TFX="$TD/99999999-0000-0000-0000-000000000000.jsonl"
+jq -cn --arg o "$(head -c 5000 /dev/zero | tr '\0' x)" '
+  {type:"assistant",uuid:"e1",timestamp:"2026-09-29T10:00:13Z",message:{role:"assistant",content:[
+    {type:"tool_use",id:"te",name:"Edit",input:{file_path:"/p/a.kt",old_string:$o,new_string:"y",replace_all:false,secret_extra:"nope"}},
+    {type:"tool_use",id:"tr",name:"Read",input:{file_path:"/p/conf.txt"}},
+    {type:"tool_use",id:"tg",name:"Grep",input:{pattern:"foo"}}]}},
+  {type:"user",uuid:"e2",timestamp:"2026-09-29T10:00:14Z",message:{role:"user",content:[
+    {type:"tool_result",tool_use_id:"te",content:"The file /p/a.kt has been updated."},
+    {type:"tool_result",tool_use_id:"tr",content:[{type:"text",text:"password=hunter2\nline2\nline3\n"}]},
+    {type:"tool_result",tool_use_id:"tg",is_error:true,content:"rg: bad regex"}]}},
+  {type:"assistant",uuid:"e3",timestamp:"2026-09-29T10:00:15Z",message:{role:"assistant",content:[
+    {type:"tool_use",id:"tt",name:"TodoWrite",input:{todos:[{content:"Write tests",status:"completed",activeForm:"Writing tests"},{content:"Ship",status:"in_progress",activeForm:"Shipping"},{content:"Odd",status:"weird"}]}}]}}' >>"$TFX"
+api "chat-history demo-app2" "482913"
+check "an Edit old_string of 5000 chars arrives as 2000; keys outside the whitelist are dropped" "$(jqt '[.data.messages[] | select(.id=="e1-te")][0].tool | (.input.old_string|length)==2000 and .input.new_string=="y" and .input.replace_all==false and (.input|has("secret_extra")|not) and .result.error==false')"
+check "a Read result has no text, only error and line count" "$(jqt '[.data.messages[] | select(.id=="e1-tr")][0].tool.result == {error:false,lines:3}')"
+check "a failed Grep keeps its output and error:true" "$(jqt '[.data.messages[] | select(.id=="e1-tg")][0].tool.result | .error==true and .text=="rg: bad regex"')"
+grep -q hunter2 <<<"$OUT"; [[ $? -ne 0 ]]; check "Read file contents never leave through chat-history" $?
+check "todos come from the newest TodoWrite (unknown status = pending)" "$(jqt '.data.todos == [{content:"Write tests",status:"completed",active:"Writing tests"},{content:"Ship",status:"in_progress",active:"Shipping"},{content:"Odd",status:"pending",active:""}]')"
+check "the 5000-char Edit leaves the tool row text as before" "$(jqt '[.data.messages[] | select(.id=="e1-te")][0].text == "Edit: /p/a.kt"')"
 mkdir -p "$HOME/.claude/skills/demoskill"; printf -- '---\nname: demoskill\ndescription: >\n  Does a demo thing.\n---\n' >"$HOME/.claude/skills/demoskill/SKILL.md"
 api "chat-commands demo-app2" "482913"; check "chat-commands lists your skills with their hint" "$(jqt '.ok and (.data.commands | map(select(.name=="/demoskill" and .hint=="Does a demo thing.")) | length)==1')"
 PD="$(tmux display-message -p -t "=demo-app2:" '#{pane_current_path}')"; mkdir -p "$PD/.claude" "$HOME/.claude"
@@ -1370,6 +1394,36 @@ api "chat-open demo-app2" "000000"; check "any PIN line is accepted (PIN removed
 grep -q "482913\|line one" "$HOME/.local/state/claude-launcher/api.log" "$HOME/.local/state/claude-launcher/chat.log"; [[ $? -ne 0 ]]; check "PIN and message text never logged" $?
 grep -q "send" "$HOME/.local/state/claude-launcher/chat.log"; check "chat access log records opens and sends" $?
 api "chat-history demo-app2 extra"; check "chat-history takes one session" "$(jqt '.error.code=="forbidden"')"
+# chat-changes (SCRIPT_API 59): the session folder's diff against HEAD, read-only.
+CG="$WORK/chg-repo"; mkdir -p "$CG/sub"
+( cd "$CG" && git init -q -b main && printf 'one\ntwo\n' >app.txt && printf 'A=1\n' >.env && printf 'k\n' >sub/server.key &&
+  head -c 300000 /dev/zero | tr '\0' '\n' >big.txt && git add -A && git commit -qm init &&
+  printf 'one\ntwo\nthree\n' >app.txt && printf 'A=2\n' >.env && printf 'k2\n' >sub/server.key &&
+  seq -f 'a fairly long changed line of text for the patch size %g' 1 6000 >big.txt && printf 'n\n' >new-file.txt &&
+  git config core.fsmonitor "touch $WORK/fsmonitor-ran" && git config diff.external "touch $WORK/extdiff-ran" )
+GITIDX0="$(stat -c %Y.%s "$CG/.git/index")"
+tmux new-session -d -s chgs -c "$CG/sub" cat; CN="$WORK/chg-plain"; mkdir -p "$CN"; tmux new-session -d -s chgn -c "$CN" cat; sleep 0.5
+api "chat-changes chgs" ""
+check "chat-changes: stat, branch and a + line in the patch" "$(jqt '.ok and .data.git and .data.branch=="main" and (.data.stat|contains("changed")) and ([.data.files[] | select(.path=="app.txt")][0] | .added==1 and .removed==0 and .hidden==false and .cut==false and (.patch|contains("\n+three")))')"
+check "...a .env and a .key file are hidden: stat only, no patch" "$(jqt '[.data.files[] | select(.path==".env" or .path=="sub/server.key")] | length==2 and all(.hidden and .patch==null)')"
+check "...untracked files by name only" "$(jqt '.data.untracked==["new-file.txt"]')"
+check "...a patch over the cap is stat only with cut" "$(jqt '[.data.files[] | select(.path=="big.txt")][0] | .cut and .patch==null and .added==6000')"
+grep -q "A=2" <<<"$OUT"; [[ $? -ne 0 ]]; check "...the hidden file's contents never appear" $?
+[[ ! -e "$WORK/fsmonitor-ran" && ! -e "$WORK/extdiff-ran" ]]; check "...repo-configured fsmonitor and external diff never run" $?
+[[ "$(stat -c %Y.%s "$CG/.git/index")" == "$GITIDX0" ]]; check "...the index is not written" $?
+# 14 files with a ~17 KB patch each: each fits the per-file cap, together they pass 200 KB.
+( cd "$CG" && for i in $(seq 1 14); do seq -f "file $i line with some padding text to grow the patch %g" 1 150 >"f$i.txt"; done && git -c core.fsmonitor= add f*.txt && git -c core.fsmonitor= commit -qm more &&
+  for i in $(seq 1 14); do seq -f "changed $i line with some padding text to grow the patch %g" 1 150 >"f$i.txt"; done )
+api "chat-changes chgs" ""
+check "...over 200 KB in all: later files stat only, cut_total" "$(jqt '.data.cut_total and ([.data.files[] | select(.path|startswith("f")) | select(.patch==null and .cut)] | length) >= 1 and ([.data.files[] | .patch // "" | length] | add) <= 204800')"
+api "chat-changes chgn" ""; check "chat-changes in a folder that isn't a repo: git:false" "$(jqt '.ok and .data.git==false and (.data|has("files")|not)')"
+mkdir -p "$WORK/chg-empty"; git -C "$WORK/chg-empty" init -q; printf 'z\n' >"$WORK/chg-empty/z.txt"; git -C "$WORK/chg-empty" add z.txt
+tmux new-session -d -s chge -c "$WORK/chg-empty" cat; sleep 0.5
+api "chat-changes chge" ""; check "chat-changes with no commit yet diffs against the empty tree" "$(jqt '.ok and .data.git and ([.data.files[] | select(.path=="z.txt")][0].patch|contains("+z"))')"
+tmux kill-session -t chgs; tmux kill-session -t chgn; tmux kill-session -t chge
+for bad in "chat-changes" "chat-changes ../x" "chat-changes a b" 'chat-changes x;id'; do
+  api "$bad" ""; check "chat-changes refuses: $bad" "$(jqt '.error.code=="forbidden"')"
+done
 api "upload demo-app2" "$(printf '482913\n../../etc/pass wd.png\n'; printf 'hello image' | base64 -w0)"
 check "upload lands in <project>/uploads with a safe name" "$(jqt '.ok and .data.path=="uploads/pass_wd.png" and .data.bytes==11')"
 [[ "$(cat "$D2/uploads/pass_wd.png")" == "hello image" ]]; check "uploaded bytes intact" $?

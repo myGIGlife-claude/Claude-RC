@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -63,6 +65,8 @@ import life.mygig.clauderc.ui.vm.GeneralChatsController
 import life.mygig.clauderc.ui.vm.PushController
 import life.mygig.clauderc.ui.vm.QueueController
 import life.mygig.clauderc.ui.vm.ServicesController
+import life.mygig.clauderc.ui.vm.SharePayload
+import life.mygig.clauderc.ui.vm.appendToDraft
 import life.mygig.clauderc.ui.vm.TeamController
 import life.mygig.clauderc.ui.vm.VmTools
 import life.mygig.clauderc.widget.WidgetTap
@@ -257,6 +261,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // The widgets show the active server's usage, whenever the app has loaded it.
         viewModelScope.launch {
             team.cluster.collect { groups -> groups?.firstOrNull { it.active }?.accounts?.let { publishUsage(getApplication(), it) } }
+        }
+    }
+
+    /** Something another app shared, waiting for a chat to be picked (shown only once the app is unlocked). */
+    private val _share = MutableStateFlow<SharePayload?>(null)
+    val share = _share.asStateFlow()
+    fun receiveShare(p: SharePayload) { _share.value = p; if (_sessions.value.isEmpty()) refreshSessions() }
+    fun dismissShare() { _share.value = null }
+
+    /**
+     * Opens [session] (a tmux session name; null = a new general chat), then puts the shared text in its draft and queues the
+     * files through the normal upload path. Nothing is sent: the owner presses Send.
+     */
+    fun completeShare(session: String?) {
+        val p = _share.value ?: return
+        _share.value = null
+        _showSettings.value = false
+        if (_tail.value != null) closeTail()
+        if (chats.chatSession.value != null) chats.closeChat()
+        selectTab(Tab.SESSIONS)
+        viewModelScope.launch {
+            val s = session?.let { n -> _sessions.value.firstOrNull { it.name == n } }
+            when {
+                session == null -> { general.selectTab(0); general.newChat() }
+                s == null -> return@launch
+                s.general -> { general.selectTab(0); general.open(s.chatId) }
+                else -> { general.selectTab(1); chats.openChat(s.name) }
+            }
+            val open = withTimeoutOrNull(30_000) { chats.chatSession.filterNotNull().first() } ?: return@launch
+            chats.setDraft(open, appendToDraft(chats.draft(open), p.text))
+            chats.attachFiles(getApplication<Application>().contentResolver, p.uris.map { Uri.parse(it) })
         }
     }
 
