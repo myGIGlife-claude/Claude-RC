@@ -1,6 +1,11 @@
 package life.mygig.clauderc.ui.screens
 
+import android.content.ClipData
 import androidx.compose.foundation.clickable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -99,6 +104,12 @@ fun ChatControlsSheet(
                 SheetRow("Read replies aloud", "Uses the natural voice if you turned it on in Settings", toggled = speak, onClick = { onSpeak(!speak) }) {
                     Switch(checked = speak, onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize().clearAndSetSemantics {})
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                val clipboard = LocalClipboard.current
+                val scope = rememberCoroutineScope()
+                SheetRow("Copy conversation", "Everything loaded in this chat, as plain text", clickLabel = "Copy conversation", onClick = {
+                    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("conversation", conversationText(chat.messages)))); onClose() }
+                }) { Text("Copy", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge) }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 SheetRow("Permissions", "What Claude may do without asking", clickLabel = "Open permissions", onClick = { onClose(); vm.chats.openPermissions() }) { RowChevron() }
                 if (showWorkers) {
