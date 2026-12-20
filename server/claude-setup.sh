@@ -50,6 +50,8 @@ CLAUDE_LOGIN_SESSION="claude-login"
 AWS_LOGIN_SESSION="aws-sso-login"
 ATTACH_DIR="$LAUNCHER_CONFIG_DIR/attach"     # which workers each project's chat may hand work to (read by clauderc-team)
 PUSH_DIR="$LAUNCHER_CONFIG_DIR/push-done"       # a file per session whose "finished" alerts are on (read by claude-push)
+PUSH_OFF_DIR="$LAUNCHER_CONFIG_DIR/push-off"     # a file per switched-off category (action|done); none = both on (read by claude-push)
+PUSH_ONCE_DIR="$LAUNCHER_CONFIG_DIR/push-once"   # a file per session with a one-shot "notify me when done" (claude-push removes it)
 PUSH_TOKENS="$LAUNCHER_CONFIG_DIR/push-tokens"  # one phone (FCM token) per line
 PUSH_CONFIG="$LAUNCHER_CONFIG_DIR/push.json"    # public Firebase ids; fcm-key.json next to it is the service-account key
 WORKERS_DIR="$LAUNCHER_CONFIG_DIR/workers"   # Team: one folder per extra Claude account
@@ -1205,6 +1207,27 @@ do_push_session() {
   mkdir -p "$PUSH_DIR"
   if [[ "$2" == on ]]; then : >"$PUSH_DIR/$1"; else rm -f "$PUSH_DIR/$1"; fi
   api_ok "$(jq -cn --arg s "$1" --argjson on "$([[ "$2" == on ]] && echo true || echo false)" '{session:$s, push_done:$on}')"
+}
+
+# push-categories: the two alert switches (action = Claude waits for you, done = a turn finished).
+do_push_categories() {
+  api_ok "$(jq -cn --argjson a "$([[ -e "$PUSH_OFF_DIR/action" ]] && echo false || echo true)" --argjson d "$([[ -e "$PUSH_OFF_DIR/done" ]] && echo false || echo true)" '{action:$a, done:$d}')"
+}
+
+# push-category <action|done> on|off
+do_push_category() {
+  [[ $# -eq 2 && ( "$1" == action || "$1" == "done" ) && ( "$2" == on || "$2" == off ) ]] || bad_args "usage: push-category <action|done> on|off"
+  mkdir -p "$PUSH_OFF_DIR"
+  if [[ "$2" == on ]]; then rm -f "$PUSH_OFF_DIR/$1"; else : >"$PUSH_OFF_DIR/$1"; fi
+  do_push_categories
+}
+
+# push-notify-once <session>: one "finished" push for that session's next Stop, whatever the switches say.
+do_push_notify_once() {
+  [[ $# -eq 1 ]] && valid_project "$1" || bad_args "usage: push-notify-once <session>"
+  mkdir -p "$PUSH_ONCE_DIR"
+  : >"$PUSH_ONCE_DIR/$1"
+  api_ok "$(jq -cn --arg s "$1" '{session:$s, notify_once:true}')"
 }
 
 # push-test: send a push to every registered phone now.
@@ -7286,6 +7309,9 @@ api_main() {
     push-setup)          [[ $# -eq 0 ]] || bad_args "push-setup reads the key on stdin"; do_push_setup ;;
     push-register)       do_push_register "$@" ;;
     push-session)        do_push_session "$@" ;;
+    push-categories)     [[ $# -eq 0 ]] || bad_args "push-categories takes no arguments"; do_push_categories ;;
+    push-category)       do_push_category "$@" ;;
+    push-notify-once)    do_push_notify_once "$@" ;;
     push-test)           [[ $# -eq 0 ]] || bad_args "push-test takes no arguments"; do_push_test ;;
     queue-status)        do_queue_status "$@" ;;
     queue-on)            do_queue_on "$@" ;;

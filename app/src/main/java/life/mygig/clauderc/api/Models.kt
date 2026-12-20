@@ -160,6 +160,10 @@ data class PushConfig(
     @SerialName("sender_id") val senderId: String = "",
 )
 
+/** The two push switches ("Action required" = Claude waits for you, "Done" = a turn finished); both on when the server says nothing. */
+@Serializable
+data class PushCategories(val action: Boolean = true, val done: Boolean = true)
+
 @Serializable
 data class PushTestResult(val sent: Int = 0)
 

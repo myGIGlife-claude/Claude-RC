@@ -22,6 +22,9 @@ const val CHAT_WATCH_MIN_SCRIPT_API = 57
 /** chat-changes, tool details on chat rows and the todo list (docs/activity-design.md) arrived with server script API 59. */
 const val CHANGES_MIN_SCRIPT_API = 59
 
+/** push-categories / push-category / push-notify-once arrived with server script API 60; older servers hide those switches. */
+const val PUSH_CATEGORIES_MIN_SCRIPT_API = 60
+
 /** Usage of the owner's account as the server last saw it (null = unknown). */
 @Serializable
 data class QueueUsage(
