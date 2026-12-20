@@ -110,7 +110,7 @@ internal const val NO_PIN = ""
  * Read-only actions whose identical in-flight calls may share one SSH call (see LauncherApi.run).
  * Never add an action that changes anything: a second caller would silently not run it.
  */
-internal val COALESCED = setOf("status", "sessions", "general-list", "queue-status", "chat-history", "chat-commands", "cluster", "mcp")
+internal val COALESCED = setOf("status", "sessions", "general-list", "queue-status", "chat-history", "chat-commands", "chat-changes", "cluster", "mcp")
 
 /** A [COALESCED] action with no stdin, or only the empty PIN line. */
 internal fun coalescable(command: String, stdin: String?): Boolean =
@@ -371,6 +371,8 @@ class LauncherApi(
         return call("chat-file $session", stdin = NO_PIN + "\n" + path, timeoutMs = 120_000)
     }
     suspend fun chatLog(): List<ChatLogEntry> = call("chat-log")
+    /** Uncommitted changes in the session's folder (read-only, SCRIPT_API 59: check [CHANGES_MIN_SCRIPT_API] first). */
+    suspend fun chatChanges(session: String): ChatChanges { requireName(session); return call("chat-changes $session", stdin = NO_PIN) }
     suspend fun chatCommands(session: String): ChatCommands { requireName(session); return call("chat-commands $session", stdin = NO_PIN) }
     suspend fun permissionsGet(session: String): Permissions { requireName(session); return call("permissions-get $session", stdin = NO_PIN) }
     /** One change to a settings file's permissions; [json] is {scope, op, list, rule, new, mode} (see permissionChange). */
