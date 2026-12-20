@@ -19,7 +19,7 @@ set -uo pipefail
 # session previews, 16 = in-app chat (PIN), 17 = chat uploads + chat log,
 # 18 = MCP sign-in, 19 = repo delete/rename/visibility, 20 = doctor-start, 21 = chat-file, 22 = chat mode, 23 = chat model, 24 = chat questions, 25 = team, 26 = cluster (accounts + usage), 27 = per-chat workers, 32 = cluster-config (per-chat parallel tasks, hand back to main near the 5 h limit), 30 = push (push-config/-register/-session/-test, sessions.push_done), 33 = skills-update, 34 = migrate (migrate-plan/-keygen/-authorize/-send/-passphrase/-status/-restore), 35 = migrate verify/user/signout/reboot (migrate-sudo-check/-create-user/-verify/-signout-old/-reboot), 36 = migrate-clone + a login key and apt tools in migrate-create-user, 37 = worker kinds (worker-add <name> [claude|codex|gemini], kind in worker-list/cluster; Gemini signs in with worker-set-key), 38 = set-secret-file, _FILE/_CREDENTIALS endings, 39 = hosts (host-list/-probe/-add/-test/-remove/-session/-attach), 40 = host-keygen, auth generated, 41 = host-harden, 42 = host-keyimport, 43 = Google Drive backup (drive-login-start/-poll, drive-status/-passphrase/-backup/-backup-status/-list/-delete/-schedule/-logout/-restore)., 44 = host-authorize, 45 = host-key-export, 46 = knowledge-status/-schedule/-refresh, 47 = General chat (general-list/-new/-open/-rename/-stop/-delete, sessions general/chat_id), 50 = grok worker kind, 51 = grok account sign-in (device code; worker-login-cancel), 52 = gemini account sign-in, fail-fast quota errors, 53 = starred-chat queue (queue-status/-on/-off/-star/-log, sessions.starred), 54 = worker-rename, 55 = inbox (inbox, inbox-dismiss), 56 = no chat PIN, 58 = copy between servers (copy-list/-keygen/-authorize/-probe/-send/-status/-apply/-cancel)
 # Bump when the app starts needing a new server feature.
-SCRIPT_API=58
+SCRIPT_API=59
 CLAUDERC_REPO="${CLAUDERC_REPO:-myGIGlife-claude/Claude-RC}"
 CLAUDERC_RAW="${CLAUDERC_RAW:-https://raw.githubusercontent.com}"
 CLAUDERC_API="${CLAUDERC_API:-https://api.github.com}"
@@ -4516,7 +4516,7 @@ chat_token() {
 
 # chat_history_json <sess> <out>: writes the chat-history answer (with its token) to <out>.
 chat_history_json() {
-  local sess="$1" out="$2" f screen waiting=false busy=false tmp mode model="" ask=null tok
+  local sess="$1" out="$2" f screen waiting=false busy=false tmp mode model="" ask=null tok todos=null
   tok="$(chat_token "$sess")"
   f="$(chat_transcript "$sess")"
   screen="$(chat_screen "$sess")"
@@ -4536,15 +4536,37 @@ chat_history_json() {
   fi
   # The model of Claude's latest reply.
   [[ -n "$f" ]] && model="$(tail -n 300 "$f" 2>/dev/null | jq -r 'select(.type == "assistant") | .message.model // empty' 2>/dev/null | grep -v '^<' | tail -n 1)"
+  # Claude's task list: the newest TodoWrite anywhere in the conversation (one grep, one small jq).
+  # TaskCreate/TaskUpdate are not folded in: their input shapes are # unverified (never seen in a real transcript).
+  if [[ -n "$f" ]]; then
+    todos="$(grep -F '"name":"TodoWrite"' "$f" 2>/dev/null | tail -n 1 | jq -c '
+      [(.message.content // [])[]? | select(type == "object" and .type == "tool_use" and .name == "TodoWrite")] | last
+      | (.input.todos // null) | if type == "array" then .[0:30] | map(select(type == "object") | {content:(.content // "" | tostring | .[0:200]),
+          status:(.status // "" | tostring | if IN("pending","in_progress","completed") then . else "pending" end),
+          active:(.activeForm // "" | tostring | .[0:200])}) else null end' 2>/dev/null || true)"
+    jq -e . >/dev/null 2>&1 <<<"$todos" || todos=null
+  fi
   tmp="$(mktemp)"
   { [[ -n "$f" ]] && tail -n 1500 "$f"; } 2>/dev/null | jq -c '
+    # A tool call input for the app: only these keys, each capped (edits: 5 items, old/new 1000 each).
+    def cap($n): if type == "string" then .[0:$n] elif type == "boolean" or type == "number" or type == "null" then . else tostring | .[0:$n] end;
+    def tinput: (.input // {}) | if type != "object" then {} else
+      with_entries(select(.key | IN("command","description","file_path","notebook_path","path","pattern","glob","url","query",
+        "subagent_type","prompt","old_string","new_string","content","replace_all","edits"))
+      | .key as $k | .value |= (
+          if $k == "edits" then (if type == "array" then .[0:5] | map(select(type == "object")
+              | {old_string:(.old_string // "" | cap(1000)), new_string:(.new_string // "" | cap(1000))} + (if has("replace_all") then {replace_all} else {} end)) else [] end)
+          elif $k == "old_string" or $k == "new_string" or $k == "content" then cap(2000)
+          else cap(500) end)) end;
+    # A tool result as text (images left out), kept short here; pass 2 decides what leaves.
+    def rtext: if type == "string" then . elif type == "array" then [.[]? | select(type == "object" and .type == "text") | .text // "" | tostring] | join("\n") else "" end;
     select(.type == "user" or .type == "assistant" or (.type == "attachment" and .attachment.type == "queued_command")) | . as $l |
     if .type == "attachment" then
       # A message you sent while Claude was working.
       (.attachment.prompt // "") | tostring | select(length > 0 and (startswith("<") | not))
       | {id:$l.uuid, role:"user", text:.[0:8000], ts:$l.timestamp}
     elif .type == "user" then
-      (.message.content | if type == "string" then [.] else [.[]? | select(.type == "text") | .text] end)[]
+      ((.message.content | if type == "string" then [.] else [.[]? | select(.type == "text") | .text] end)[]
       | if startswith("<bash-input>") then
           # A "!" command you typed: shown as you typed it, then its output.
           {id:$l.uuid, role:"user", text:("!" + (capture("<bash-input>(?<c>.*)</bash-input>"; "s").c)[0:8000]), ts:$l.timestamp}
@@ -4557,7 +4579,12 @@ chat_history_json() {
           (capture("<bash-stdout>(?<o>.*)</bash-stdout><bash-stderr>(?<e>.*)</bash-stderr>"; "s") | (.o + .e)) as $out
           | select($out | length > 0) | {id:$l.uuid, role:"assistant", text:("```\n" + $out[0:8000] + "\n```"), ts:$l.timestamp}
         elif length > 0 and (startswith("<") | not) then {id:$l.uuid, role:"user", text:.[0:8000], ts:$l.timestamp}
-        else empty end
+        else empty end),
+      # Tool results: helper rows, joined to their call and dropped in pass 2.
+      (($l.message.content | if type == "array" then .[] else empty end) | select(type == "object" and .type == "tool_result")
+        | (.content | rtext) as $o
+        | {role:"tool_result", rid:(.tool_use_id // ""), out:$o[0:1000], cut:($o | length > 1000), err:(.is_error == true),
+           lines:($o | rtrimstr("\n") | if . == "" then 0 else split("\n") | length end)})
     else
       (.message.content // [])[] |
       if .type == "text" then {id:$l.uuid, role:"assistant", text:(.text[0:12000]), ts:$l.timestamp}
@@ -4567,14 +4594,28 @@ chat_history_json() {
          text:((.input.caption // "") | tostring | .[0:2000]), files:((.input.files // []) | map(tostring) | .[0:10])}
       elif .type == "tool_use" then
         {id:($l.uuid + "-" + (.id // "")), role:"tool", ts:$l.timestamp,
-         text:(.name + ": " + ((.input.description // .input.command // .input.file_path // .input.path // .input.pattern // .input.url // .input.query // "") | tostring | .[0:160]))}
+         text:(.name + ": " + ((.input.description // .input.command // .input.file_path // .input.path // .input.pattern // .input.url // .input.query // "") | tostring | .[0:160])),
+         tool:{name:(.name // "" | tostring), input:tinput}, tid:(.id // "")}
       else empty end
     end' 2>/dev/null | jq -sc '
+      # Results by tool id; the helper rows go BEFORE the window is counted.
+      (map(select(.role == "tool_result" and (.rid | type) == "string" and .rid != "")) | map({key:.rid, value:.}) | from_entries) as $res
+      | map(select(.role != "tool_result"))
       # The last 60 of your messages and Claude replies, with the tool steps between them.
-      ([to_entries[] | select(.value.role != "tool") | .key] | .[-60] // 0) as $from | .[$from:]' >"$tmp"
+      | ([to_entries[] | select(.value.role != "tool") | .key] | .[-60] // 0) as $from | .[$from:]
+      # Only the last 50 tool rows carry `tool`. Output text only for these tools; others (Read, MCP, web) get error + lines.
+      | ([to_entries[] | select(.value.role == "tool") | .key] | .[-50] // 0) as $tf
+      | to_entries | map(.key as $i | .value
+          | if .role != "tool" then .
+            elif $i < $tf or .tool == null then del(.tool, .tid)
+            else $res[.tid // ""] as $r
+              | if $r == null then del(.tid)
+                else .tool.result = ({error:$r.err, lines:$r.lines}
+                    + (if (.tool.name | IN("Bash","Grep","Glob","Task","Agent")) then {text:$r.out, cut:$r.cut} else {} end)) | del(.tid) end
+            end)' >"$tmp"
   jq -e . "$tmp" >/dev/null 2>&1 || echo '[]' >"$tmp"
-  jq -c --arg s "$sess" --argjson w "$waiting" --argjson b "$busy" --arg sc "$screen" --arg mo "$mode" --arg md "$model" --argjson ak "$ask" --arg tk "$tok" \
-    '{session:$s, messages:., waiting:$w, busy:$b, mode:$mo, model:$md, ask:$ak, screen:(if $w then $sc else null end), token:$tk}' "$tmp" >"$out"
+  jq -c --arg s "$sess" --argjson w "$waiting" --argjson b "$busy" --arg sc "$screen" --arg mo "$mode" --arg md "$model" --argjson ak "$ask" --arg tk "$tok" --argjson td "$todos" \
+    '{session:$s, messages:., waiting:$w, busy:$b, mode:$mo, model:$md, ask:$ak, screen:(if $w then $sc else null end), token:$tk, todos:$td}' "$tmp" >"$out"
   rm -f "$tmp"
 }
 
@@ -4611,6 +4652,58 @@ do_chat_watch() {
     sleep 1
     ((++n % ${CLAUDERC_WATCH_BEAT:-5})) || printf '\n' >&3 2>/dev/null || exit 0
   done
+}
+
+# chat-changes <session>: stdin = PIN line. What the session's folder changed against HEAD (read-only):
+# {session, dir, git, branch, stat, files:[{path, added, removed, binary, hidden, patch, cut}], untracked, cut_total}.
+# Caps: 30 files, 20 KB patch per file, 200 KB in all (over = stat only + cut). Secret-looking paths: stat only.
+# git never runs repo-configured commands (fsmonitor, hooks, external diff, textconv) and never writes (no index refresh).
+CHANGES_HIDDEN_RE='(^|/)\.env|\.pem$|\.key$|id_[rd]sa|credentials|secret'
+do_chat_changes() {
+  [[ $# -eq 1 ]] || bad_args "usage: chat-changes <session>"
+  local pin sess dir gdir base branch sstat tmp pf lines n=0 total=0 cut_total=false added removed path binary hidden cut size untracked
+  pin="$(read_secret_line)"; exec 0</dev/null
+  chat_session "$1"; sess="$CHAT_SESS"
+  check_pin "$pin"
+  dir="$(session_dir "$sess")"; gdir="$dir"
+  cgit() { t 20 env GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat git --no-pager --literal-pathspecs -C "$gdir" \
+    -c core.fsmonitor= -c core.hooksPath=/dev/null -c core.untrackedCache=false "$@" </dev/null 2>/dev/null; }
+  if [[ -z "$dir" || ! -d "$dir" || "$(cgit rev-parse --is-inside-work-tree)" != true ]]; then
+    api_ok "$(jq -cn --arg s "$sess" --arg d "$dir" '{session:$s, dir:$d, git:false}')"
+  fi
+  # Paths are repo-root relative (numstat), so every later call runs at the top.
+  gdir="$(cgit rev-parse --show-toplevel)"
+  [[ -n "$gdir" ]] || api_err internal "Couldn't read the repository."
+  if cgit rev-parse -q --verify HEAD >/dev/null; then base=HEAD
+  else base="$(cgit hash-object -t tree /dev/null)"; fi   # no commit yet: against the empty tree (hash-object without -w writes nothing)
+  [[ -n "$base" ]] || api_err internal "Couldn't read the repository."
+  branch="$(cgit symbolic-ref --short -q HEAD || cgit rev-parse --short HEAD || true)"
+  local -a dopts=(diff "$base" --no-color --no-ext-diff --no-textconv --no-renames)
+  sstat="$(cgit "${dopts[@]}" --shortstat | sed 's/^ *//')"
+  tmp="$(mktemp -d)"; pf="$tmp/patch"; lines="$tmp/files"; : >"$lines"
+  while IFS=$'\t' read -r -d '' added removed path; do
+    if ((n >= 30)); then cut_total=true; break; fi
+    n=$((n + 1)); binary=false; hidden=false; cut=false
+    [[ "$added" == - ]] && binary=true
+    [[ "$added" =~ ^[0-9]+$ && "$removed" =~ ^[0-9]+$ ]] || { added=0; removed=0; }
+    [[ "$path" =~ $CHANGES_HIDDEN_RE ]] && hidden=true
+    : >"$pf"
+    if ! $binary && ! $hidden; then
+      cgit "${dopts[@]}" -- "$path" | head -c 20481 >"$pf"
+      size="$(stat -c %s "$pf")"
+      if ((size > 20480)); then cut=true; : >"$pf"
+      elif ((total + size > 204800)); then cut=true; cut_total=true; : >"$pf"
+      else total=$((total + size)); fi
+    fi
+    jq -cn --arg p "$path" --argjson a "${added:-0}" --argjson r "${removed:-0}" --argjson b "$binary" --argjson h "$hidden" --argjson c "$cut" --rawfile pt "$pf" \
+      '{path:$p, added:$a, removed:$r, binary:$b, hidden:$h, patch:(if $b or $h or $c then null else $pt end), cut:$c}' >>"$lines" 2>/dev/null
+  done < <(cgit "${dopts[@]}" --numstat -z)
+  untracked="$(cgit ls-files --others --exclude-standard -z | head -z -n 50 | jq -Rsc 'split("\u0000") | map(select(length > 0))')"
+  [[ -n "$untracked" ]] || untracked='[]'
+  jq -sc --arg s "$sess" --arg d "$dir" --arg br "$branch" --arg st "$sstat" --argjson u "$untracked" --argjson ct "$cut_total" \
+    '{session:$s, dir:$d, git:true, branch:$br, stat:$st, files:., untracked:$u, cut_total:$ct}' "$lines" >"$tmp/out"
+  mv "$tmp/out" "$tmp.out"; rm -rf "$tmp"
+  api_ok_file "$tmp.out"
 }
 
 # chat_paste <session> <message> [guard]: paste the message into the session's box (bracketed paste) and press Enter.
@@ -7114,7 +7207,7 @@ api_main() {
   shift || true
   case "$cmd" in
     login-claude-code | login-github | login-aws-keys | login-gitlab | login-docker | run | claude-cmd | login-token | install-cli | set-secret | set-secret-file | login-keystore | login-apple | youtube-login-start | \
-      chat-pin-set | queue-on | queue-star | chat-open | chat-history | chat-watch | general-rename | chat-send | chat-interrupt | chat-commands | permissions-get | permissions-set | chat-file | upload | mcp-auth-start | mcp-auth-finish | push-setup | worker-add | worker-set | worker-set-key | worker-login-code | cluster-assign | \
+      chat-pin-set | queue-on | queue-star | chat-open | chat-history | chat-watch | chat-changes | general-rename | chat-send | chat-interrupt | chat-commands | permissions-get | permissions-set | chat-file | upload | mcp-auth-start | mcp-auth-finish | push-setup | worker-add | worker-set | worker-set-key | worker-login-code | cluster-assign | \
       migrate-authorize | migrate-send | migrate-restore | migrate-sudo-check | migrate-create-user | migrate-reboot | copy-list | copy-authorize | copy-probe | copy-send | copy-apply | host-probe | host-add | host-keyimport | host-authorize | host-harden | drive-passphrase) ;;  # these read stdin
     *) exec 0</dev/null ;;
   esac
@@ -7249,6 +7342,7 @@ api_main() {
     chat-open)           do_chat_open "$@" ;;
     chat-history)        do_chat_history "$@" ;;
     chat-watch)          do_chat_watch "$@" ;;
+    chat-changes)        do_chat_changes "$@" ;;
     chat-send)           do_chat_send "$@" ;;
     chat-interrupt)      do_chat_interrupt "$@" ;;
     chat-commands)       do_chat_commands "$@" ;;
