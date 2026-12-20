@@ -96,6 +96,7 @@ import life.mygig.clauderc.api.Catalog
 import life.mygig.clauderc.ui.screens.AddServiceDialog
 import life.mygig.clauderc.ui.screens.TokenServiceDialog
 import life.mygig.clauderc.ui.screens.ChatScreen
+import life.mygig.clauderc.ui.screens.ShareTarget
 import life.mygig.clauderc.ui.screens.ClaudeScreen
 import life.mygig.clauderc.ui.screens.ConnectionsScreen
 import life.mygig.clauderc.ui.screens.DetailScreen
@@ -416,6 +417,7 @@ fun AppRoot(vm: MainViewModel, lock: AppLock) {
             if (showMigrate) MigrateScreen(vm)
             if (showCopy) CopyScreen(vm)
             chatSession?.let { ChatScreen(vm, it) }
+            ShareTarget(vm)
             clusterOffer?.let { o ->
                 AlertDialog(
                     onDismissRequest = { vm.team.answerClusterOffer(false) },
