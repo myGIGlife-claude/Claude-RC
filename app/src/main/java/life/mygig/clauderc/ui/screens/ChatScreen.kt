@@ -114,6 +114,27 @@ fun ChatScreen(vm: MainViewModel, session: String) {
         try { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
         catch (_: Exception) { pickFiles.launch(arrayOf("image/*")) }
     }
+    // Camera: the photo goes to a cache file (path kept across a recreated activity) and then uploads like a picked one.
+    var cameraFile by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = cameraFile?.let { java.io.File(it) }
+        if (ok && f != null && f.length() > 0) vm.chats.attachFiles(resolver, listOf(CameraPhotos.uri(context, f)))
+        else { f?.delete(); cameraFile = null }
+    }
+    val uploads by vm.chats.attachments.collectAsStateWithLifecycle()
+    LaunchedEffect(uploads) {
+        val keep = uploads.filter { it.state != life.mygig.clauderc.ui.vm.AttachState.Ready }.map { it.uri }
+        cameraFile?.let { p -> if (uploads.any { java.io.File(p).name == android.net.Uri.parse(it.uri).lastPathSegment }) cameraFile = null }
+        CameraPhotos.cleanUp(context, keep, cameraFile)
+    }
+    val hasCamera = remember { CameraPhotos.available(context) }
+    val onCamera: (() -> Unit)? = if (hasCamera) ({
+        try {
+            val f = CameraPhotos.newFile(context)
+            cameraFile = f.absolutePath
+            takePhoto.launch(CameraPhotos.uri(context, f))
+        } catch (_: Exception) { cameraFile = null; vm.say("Couldn't open the camera.") }
+    }) else null
     // The speaker switch stays as the owner left it: across chats and app restarts, until tapped again.
     val voicePrefs = remember { vm.chats.voicePrefs }
     var speak by remember { mutableStateOf(voicePrefs.getBoolean("speak", false)) }
@@ -225,7 +246,7 @@ fun ChatScreen(vm: MainViewModel, session: String) {
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp)) }
                 Composer(
                     vm, working = chat?.busy == true, enabled = busy == null && chat != null,
-                    onPhotos = { launchPhotos() }, onFiles = { pickFiles.launch(arrayOf("*/*")) },
+                    onPhotos = { launchPhotos() }, onFiles = { pickFiles.launch(arrayOf("*/*")) }, onCamera = onCamera,
                 )
             }
           }
@@ -397,7 +418,7 @@ private fun PromptCard(vm: MainViewModel, screen: String, enabled: Boolean) {
 }
 
 @Composable
-private fun Composer(vm: MainViewModel, working: Boolean, enabled: Boolean, onPhotos: () -> Unit, onFiles: () -> Unit) {
+private fun Composer(vm: MainViewModel, working: Boolean, enabled: Boolean, onPhotos: () -> Unit, onFiles: () -> Unit, onCamera: (() -> Unit)?) {
     val session = vm.chats.chatSession.value.orEmpty()
     var field by remember(session) { vm.chats.draft(session).let { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(it, androidx.compose.ui.text.TextRange(it.length))) } }
     val text = field.text
@@ -429,7 +450,7 @@ private fun Composer(vm: MainViewModel, working: Boolean, enabled: Boolean, onPh
         AttachmentStrip(attachments, onRemove = { vm.chats.removeAttachment(it) }, onRetry = { vm.chats.retryAttachment(it) })
         Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
             Row(Modifier.padding(start = 4.dp, end = 5.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                AttachButton(enabled, onPhotos = onPhotos, onFiles = onFiles)
+                AttachButton(enabled, onPhotos = onPhotos, onFiles = onFiles, onCamera = onCamera)
                 OutlinedTextField(
                     value = field, onValueChange = { field = it }, visualTransformation = GhostText(ghost, ghostColor), placeholder = { Text("Message Claude") },
                     modifier = Modifier.weight(1f), maxLines = 6, shape = RoundedCornerShape(22.dp),

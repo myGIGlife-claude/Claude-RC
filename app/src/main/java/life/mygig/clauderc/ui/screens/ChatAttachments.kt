@@ -1,6 +1,10 @@
 package life.mygig.clauderc.ui.screens
 
+import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -55,6 +59,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import life.mygig.clauderc.ui.components.AttachFile
 import life.mygig.clauderc.ui.components.Photo
+import life.mygig.clauderc.ui.components.PhotoCamera
 import life.mygig.clauderc.ui.components.tabular
 import life.mygig.clauderc.ui.components.InsertDriveFile
 import life.mygig.clauderc.ui.vm.AttachQueue
@@ -62,15 +67,23 @@ import life.mygig.clauderc.ui.vm.AttachState
 import life.mygig.clauderc.ui.vm.Attachment
 import life.mygig.clauderc.ui.vm.PHOTO_PICK_MAX
 
-/** The composer's paperclip: a small menu with Photos (the photo picker, many at once) and Files (any type). */
+/**
+ * The composer's paperclip: a small menu with Camera (one new photo; left out when [onCamera] is null),
+ * Photos (the photo picker, many at once) and Files (any type).
+ */
 @Composable
-internal fun AttachButton(enabled: Boolean, onPhotos: () -> Unit, onFiles: () -> Unit) {
+internal fun AttachButton(enabled: Boolean, onPhotos: () -> Unit, onFiles: () -> Unit, onCamera: (() -> Unit)? = null) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.height(48.dp)) {
             Icon(Icons.Filled.AttachFile, contentDescription = "Attach photos or files")
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (onCamera != null) DropdownMenuItem(
+                text = { MenuText("Camera", "Take a photo now") },
+                leadingIcon = { Icon(Icons.Filled.PhotoCamera, contentDescription = null) },
+                onClick = { open = false; onCamera() },
+            )
             DropdownMenuItem(
                 text = { MenuText("Photos", "Up to $PHOTO_PICK_MAX at once") },
                 leadingIcon = { Icon(Icons.Filled.Photo, contentDescription = null) },
@@ -195,5 +208,40 @@ private fun FileTile(a: Attachment) {
             a.displayName, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/**
+ * Photos taken with the camera for the chat: each goes to its own file in cacheDir/camera/, shared
+ * with the camera app through the FileProvider, and then takes the same upload path as a picked
+ * photo. The file stays while its upload may still read it (queued, uploading, or failed and
+ * waiting for a retry) and is deleted once it has uploaded, was removed, or the camera was cancelled.
+ */
+internal object CameraPhotos {
+    private const val DIR = "camera"
+
+    private fun authority(context: Context) = context.packageName + ".files"
+
+    private fun dir(context: Context) = File(context.cacheDir, DIR)
+
+    /** Whether the phone has a camera at all (the menu leaves Camera out if not). */
+    fun available(context: Context) = context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+
+    /** A new file for the next photo (the camera app writes it). */
+    fun newFile(context: Context): File = File(dir(context).apply { mkdirs() }, "IMG_${System.currentTimeMillis()}.jpg")
+
+    fun uri(context: Context, file: File): Uri = FileProvider.getUriForFile(context, authority(context), file)
+
+    /** The file name behind one of our camera URIs, or null for anything else (a picked photo, a file). */
+    private fun nameOf(context: Context, uri: String): String? {
+        val u = Uri.parse(uri)
+        if (u.scheme != "content" || u.authority != authority(context)) return null
+        return u.lastPathSegment
+    }
+
+    /** Deletes every camera photo except the ones in [keep] (URIs an upload still needs) and [pending] (the file the camera is writing now). */
+    fun cleanUp(context: Context, keep: Collection<String>, pending: String?) {
+        val needed = keep.mapNotNull { nameOf(context, it) }.toSet() + listOfNotNull(pending?.let { File(it).name })
+        dir(context).listFiles()?.forEach { if (it.name !in needed) it.delete() }
     }
 }
