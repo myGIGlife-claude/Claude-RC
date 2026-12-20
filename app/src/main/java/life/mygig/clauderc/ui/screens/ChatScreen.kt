@@ -244,6 +244,7 @@ fun ChatScreen(vm: MainViewModel, session: String) {
                             ChatControlsSheet(
                                 vm, c, canChange = busy == null, speak = speak, onSpeak = { speak = it },
                                 showWorkers = showWorkers, onWorkers = { showCluster = true; vm.team.loadChatWorkers(); vm.webHosts.loadChatHosts() },
+                                onNotifyOnce = if ((st?.scriptApi ?: 0) >= life.mygig.clauderc.api.PUSH_CATEGORIES_MIN_SCRIPT_API) ({ vm.push.notifyOnce(session) }) else null,
                                 onClose = { showControls = false },
                                 showChanges = (st?.scriptApi ?: 0) >= life.mygig.clauderc.api.CHANGES_MIN_SCRIPT_API,
                             )

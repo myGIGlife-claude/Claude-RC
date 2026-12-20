@@ -125,6 +125,11 @@ def setup():
     return ids
 
 
+def category_on(cat):
+    """Missing push-off/<cat> = on (old configs keep working). cat: action | done."""
+    return not os.path.exists(os.path.join(CFG, "push-off", cat))
+
+
 def session_name():
     pane = os.environ.get("TMUX_PANE")
     if not pane:
@@ -154,7 +159,7 @@ def main():
                 "needs_you": ("%s needs you", "Session %s is waiting for you."),
                 "error": ("%s hit an error", "Session %s stopped with an error.")}.get(kind)
         # Same rule as the hook's "needs you" alert: always on; the app's notifications switch decides what shows.
-        if text and NAME_RE.match(name):
+        if text and NAME_RE.match(name) and category_on("action"):
             send(text[0] % name, text[1] % name, "alerts", name, kind)
         return
     ev = json.load(sys.stdin)
@@ -165,8 +170,15 @@ def main():
         if ev.get("notification_type") == "idle_prompt":  # the Stop alert already covered it
             return
         text = "Session %s is awaiting a response that is needed before it can continue." % name
-        send("%s needs you" % name, text, "alerts", name, "needs")
-    elif ev.get("hook_event_name") == "Stop" and os.path.exists(os.path.join(CFG, "push-done", name)):
+        if category_on("action"):
+            send("%s needs you" % name, text, "alerts", name, "needs")
+    elif ev.get("hook_event_name") == "Stop":
+        once = os.path.join(CFG, "push-once", name)
+        was_once = os.path.exists(once)
+        if was_once:
+            os.unlink(once)  # one shot, even if the send fails
+        if not (was_once or (category_on("done") and os.path.exists(os.path.join(CFG, "push-done", name)))):
+            return
         send("%s finished" % name, "Claude is done in %s." % name, "finished", name, "done")
 
 

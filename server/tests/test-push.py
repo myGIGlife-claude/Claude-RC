@@ -109,6 +109,26 @@ for k in ("needs_you", "error"):
     assert len(sent) == 1 and sent[0]["data"]["kind"] == k, sent
 run("--alert", "qchat", "bogus"); assert not sent, "unknown kind: silent"
 run("--alert", "../x", "error"); assert not sent, "bad session name: silent"
+# Categories: push-off/<cat> switches one off; a missing file = on. Notify-once beats the "done" switch, once.
+off = os.path.join(cfg, "push-off"); os.makedirs(off)
+open(os.path.join(off, "done"), "w").close()
+run(ev={"hook_event_name": "Stop"}); assert not sent, "done category off: no finished push"
+run(ev={"hook_event_name": "Notification", "notification_type": "permission_prompt"}); assert len(sent) == 1, "action still on"
+os.makedirs(os.path.join(cfg, "push-once"))
+open(os.path.join(cfg, "push-once", "demo"), "w").close()
+run(ev={"hook_event_name": "Stop"})
+assert len(sent) == 1 and sent[0]["data"]["kind"] == "done", "notify-once sends with the category off"
+assert not os.path.exists(os.path.join(cfg, "push-once", "demo")), "marker removed"
+run(ev={"hook_event_name": "Stop"}); assert not sent, "only once"
+os.remove(os.path.join(cfg, "push-done", "demo"))
+os.remove(os.path.join(off, "done"))
+open(os.path.join(cfg, "push-once", "demo"), "w").close()
+run(ev={"hook_event_name": "Stop"}); assert len(sent) == 1, "notify-once works without the per-session switch"
+open(os.path.join(off, "action"), "w").close()
+run(ev={"hook_event_name": "Notification", "notification_type": "permission_prompt"}); assert not sent, "action off: silent"
+run("--alert", "qchat", "question"); assert not sent, "action off: queue alert silent too"
+assert json.loads(run("--test"))["sent"] == 1, "test push ignores categories"
+os.remove(os.path.join(off, "action"))
 env.pop("TMUX_PANE")
 run(ev={"hook_event_name": "Notification"})
 assert not sent, "outside tmux: silent"

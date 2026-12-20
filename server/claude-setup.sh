@@ -17,9 +17,9 @@ set -uo pipefail
 # and tokens in Claude's settings env, 11 = custom API keys, 12 = Google Play,
 # 13 = Android signing keys, 14 = YouTube, 15 = mcp/plugins/disconnect and
 # session previews, 16 = in-app chat (PIN), 17 = chat uploads + chat log,
-# 18 = MCP sign-in, 19 = repo delete/rename/visibility, 20 = doctor-start, 21 = chat-file, 22 = chat mode, 23 = chat model, 24 = chat questions, 25 = team, 26 = cluster (accounts + usage), 27 = per-chat workers, 32 = cluster-config (per-chat parallel tasks, hand back to main near the 5 h limit), 30 = push (push-config/-register/-session/-test, sessions.push_done), 33 = skills-update, 34 = migrate (migrate-plan/-keygen/-authorize/-send/-passphrase/-status/-restore), 35 = migrate verify/user/signout/reboot (migrate-sudo-check/-create-user/-verify/-signout-old/-reboot), 36 = migrate-clone + a login key and apt tools in migrate-create-user, 37 = worker kinds (worker-add <name> [claude|codex|gemini], kind in worker-list/cluster; Gemini signs in with worker-set-key), 38 = set-secret-file, _FILE/_CREDENTIALS endings, 39 = hosts (host-list/-probe/-add/-test/-remove/-session/-attach), 40 = host-keygen, auth generated, 41 = host-harden, 42 = host-keyimport, 43 = Google Drive backup (drive-login-start/-poll, drive-status/-passphrase/-backup/-backup-status/-list/-delete/-schedule/-logout/-restore)., 44 = host-authorize, 45 = host-key-export, 46 = knowledge-status/-schedule/-refresh, 47 = General chat (general-list/-new/-open/-rename/-stop/-delete, sessions general/chat_id), 50 = grok worker kind, 51 = grok account sign-in (device code; worker-login-cancel), 52 = gemini account sign-in, fail-fast quota errors, 53 = starred-chat queue (queue-status/-on/-off/-star/-log, sessions.starred), 54 = worker-rename, 55 = inbox (inbox, inbox-dismiss), 56 = no chat PIN, 58 = copy between servers (copy-list/-keygen/-authorize/-probe/-send/-status/-apply/-cancel)
+# 18 = MCP sign-in, 19 = repo delete/rename/visibility, 20 = doctor-start, 21 = chat-file, 22 = chat mode, 23 = chat model, 24 = chat questions, 25 = team, 26 = cluster (accounts + usage), 27 = per-chat workers, 32 = cluster-config (per-chat parallel tasks, hand back to main near the 5 h limit), 30 = push (push-config/-register/-session/-test, sessions.push_done), 33 = skills-update, 34 = migrate (migrate-plan/-keygen/-authorize/-send/-passphrase/-status/-restore), 35 = migrate verify/user/signout/reboot (migrate-sudo-check/-create-user/-verify/-signout-old/-reboot), 36 = migrate-clone + a login key and apt tools in migrate-create-user, 37 = worker kinds (worker-add <name> [claude|codex|gemini], kind in worker-list/cluster; Gemini signs in with worker-set-key), 38 = set-secret-file, _FILE/_CREDENTIALS endings, 39 = hosts (host-list/-probe/-add/-test/-remove/-session/-attach), 40 = host-keygen, auth generated, 41 = host-harden, 42 = host-keyimport, 43 = Google Drive backup (drive-login-start/-poll, drive-status/-passphrase/-backup/-backup-status/-list/-delete/-schedule/-logout/-restore)., 44 = host-authorize, 45 = host-key-export, 46 = knowledge-status/-schedule/-refresh, 47 = General chat (general-list/-new/-open/-rename/-stop/-delete, sessions general/chat_id), 50 = grok worker kind, 51 = grok account sign-in (device code; worker-login-cancel), 52 = gemini account sign-in, fail-fast quota errors, 53 = starred-chat queue (queue-status/-on/-off/-star/-log, sessions.starred), 54 = worker-rename, 55 = inbox (inbox, inbox-dismiss), 56 = no chat PIN, 58 = copy between servers (copy-list/-keygen/-authorize/-probe/-send/-status/-apply/-cancel), 59 = activity view (tool details, todos, chat-changes), 60 = push categories + notify-once (push-categories, push-category, push-notify-once)
 # Bump when the app starts needing a new server feature.
-SCRIPT_API=59
+SCRIPT_API=60
 CLAUDERC_REPO="${CLAUDERC_REPO:-myGIGlife-claude/Claude-RC}"
 CLAUDERC_RAW="${CLAUDERC_RAW:-https://raw.githubusercontent.com}"
 CLAUDERC_API="${CLAUDERC_API:-https://api.github.com}"
@@ -50,6 +50,8 @@ CLAUDE_LOGIN_SESSION="claude-login"
 AWS_LOGIN_SESSION="aws-sso-login"
 ATTACH_DIR="$LAUNCHER_CONFIG_DIR/attach"     # which workers each project's chat may hand work to (read by clauderc-team)
 PUSH_DIR="$LAUNCHER_CONFIG_DIR/push-done"       # a file per session whose "finished" alerts are on (read by claude-push)
+PUSH_OFF_DIR="$LAUNCHER_CONFIG_DIR/push-off"     # a file per switched-off category (action|done); none = both on (read by claude-push)
+PUSH_ONCE_DIR="$LAUNCHER_CONFIG_DIR/push-once"   # a file per session with a one-shot "notify me when done" (claude-push removes it)
 PUSH_TOKENS="$LAUNCHER_CONFIG_DIR/push-tokens"  # one phone (FCM token) per line
 PUSH_CONFIG="$LAUNCHER_CONFIG_DIR/push.json"    # public Firebase ids; fcm-key.json next to it is the service-account key
 WORKERS_DIR="$LAUNCHER_CONFIG_DIR/workers"   # Team: one folder per extra Claude account
@@ -1205,6 +1207,27 @@ do_push_session() {
   mkdir -p "$PUSH_DIR"
   if [[ "$2" == on ]]; then : >"$PUSH_DIR/$1"; else rm -f "$PUSH_DIR/$1"; fi
   api_ok "$(jq -cn --arg s "$1" --argjson on "$([[ "$2" == on ]] && echo true || echo false)" '{session:$s, push_done:$on}')"
+}
+
+# push-categories: the two alert switches (action = Claude waits for you, done = a turn finished).
+do_push_categories() {
+  api_ok "$(jq -cn --argjson a "$([[ -e "$PUSH_OFF_DIR/action" ]] && echo false || echo true)" --argjson d "$([[ -e "$PUSH_OFF_DIR/done" ]] && echo false || echo true)" '{action:$a, done:$d}')"
+}
+
+# push-category <action|done> on|off
+do_push_category() {
+  [[ $# -eq 2 && ( "$1" == action || "$1" == "done" ) && ( "$2" == on || "$2" == off ) ]] || bad_args "usage: push-category <action|done> on|off"
+  mkdir -p "$PUSH_OFF_DIR"
+  if [[ "$2" == on ]]; then rm -f "$PUSH_OFF_DIR/$1"; else : >"$PUSH_OFF_DIR/$1"; fi
+  do_push_categories
+}
+
+# push-notify-once <session>: one "finished" push for that session's next Stop, whatever the switches say.
+do_push_notify_once() {
+  [[ $# -eq 1 ]] && valid_project "$1" || bad_args "usage: push-notify-once <session>"
+  mkdir -p "$PUSH_ONCE_DIR"
+  : >"$PUSH_ONCE_DIR/$1"
+  api_ok "$(jq -cn --arg s "$1" '{session:$s, notify_once:true}')"
 }
 
 # push-test: send a push to every registered phone now.
@@ -7220,6 +7243,9 @@ api_main() {
     push-setup)          [[ $# -eq 0 ]] || bad_args "push-setup reads the key on stdin"; do_push_setup ;;
     push-register)       do_push_register "$@" ;;
     push-session)        do_push_session "$@" ;;
+    push-categories)     [[ $# -eq 0 ]] || bad_args "push-categories takes no arguments"; do_push_categories ;;
+    push-category)       do_push_category "$@" ;;
+    push-notify-once)    do_push_notify_once "$@" ;;
     push-test)           [[ $# -eq 0 ]] || bad_args "push-test takes no arguments"; do_push_test ;;
     queue-status)        do_queue_status "$@" ;;
     queue-on)            do_queue_on "$@" ;;

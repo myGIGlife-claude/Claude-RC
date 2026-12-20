@@ -225,6 +225,9 @@ class LauncherApi(
     suspend fun pushSetup(key: String): PushConfig = call("push-setup", stdin = key.trim(), timeoutMs = 120_000)
     suspend fun pushRegister(token: String): JsonObject = call("push-register $token")
     suspend fun pushSession(session: String, on: Boolean): JsonObject { requireName(session); return call("push-session $session ${if (on) "on" else "off"}") }
+    suspend fun pushCategories(): PushCategories = call("push-categories")
+    suspend fun pushCategory(name: String, on: Boolean): PushCategories = call("push-category $name ${if (on) "on" else "off"}")
+    suspend fun pushNotifyOnce(session: String): JsonObject { requireName(session); return call("push-notify-once $session") }
     suspend fun pushTest(): PushTestResult = call("push-test", timeoutMs = 60_000)
     suspend fun doctorStart(): StartResult = call("doctor-start")
     suspend fun mcpRefresh(): McpData = call("mcp-refresh", timeoutMs = 150_000)

@@ -61,6 +61,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -365,6 +366,25 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, firstRun: Boolean) {
                         })
                     }
                     if (s.notify) OutlinedButton(onClick = { if (SessionWatcher.allowed(context)) SessionWatcher.test(context) else vm.say("Notifications are off for cLaudeRC in the phone's settings.") }) { Text("Send a test notification") }
+                    val apiLevel = (vm.status.collectAsStateWithLifecycle().value?.scriptApi ?: 0)
+                    if (s.notify && pushReady && apiLevel >= life.mygig.clauderc.api.PUSH_CATEGORIES_MIN_SCRIPT_API) {
+                        val cats by vm.push.categories.collectAsStateWithLifecycle()
+                        LaunchedEffect(Unit) { vm.push.loadCategories() }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Action required")
+                                Text("Claude is waiting for you: a permission, a question", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = cats.action, onCheckedChange = { vm.push.setCategory("action", it) })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Claude finished")
+                                Text("A turn is done (only for sessions with the bell on)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = cats.done, onCheckedChange = { vm.push.setCategory("done", it) })
+                        }
+                    }
                     if (s.notify && pushReady) OutlinedButton(onClick = { vm.push.pushTest() }) { Text("Send a test push (from the server)") }
                     if (s.notify) OutlinedButton(onClick = { pushDialog = true }) { Text(if (pushReady) "Change instant-alert key" else "Set up instant alerts") }
                 }

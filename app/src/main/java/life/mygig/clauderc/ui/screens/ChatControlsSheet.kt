@@ -16,7 +16,10 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -59,7 +62,7 @@ internal fun modeLabel(mode: String): String = when (mode) { "auto" -> "Auto"; "
 @Composable
 fun ChatControlsSheet(
     vm: MainViewModel, chat: ChatData, canChange: Boolean, speak: Boolean, onSpeak: (Boolean) -> Unit,
-    showWorkers: Boolean, onWorkers: () -> Unit, onClose: () -> Unit, showChanges: Boolean = false,
+    showWorkers: Boolean, onWorkers: () -> Unit, onNotifyOnce: (() -> Unit)? = null, onClose: () -> Unit, showChanges: Boolean = false,
 ) {
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onClose,
@@ -112,6 +115,12 @@ fun ChatControlsSheet(
                 }) { Text("Copy", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge) }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 SheetRow("Permissions", "What Claude may do without asking", clickLabel = "Open permissions", onClick = { onClose(); vm.chats.openPermissions() }) { RowChevron() }
+                if (onNotifyOnce != null) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    SheetRow("Notify me when this finishes", "One push when Claude is done, even if finished alerts are off", clickLabel = "Notify me when this finishes", onClick = { onNotifyOnce(); onClose() }) {
+                        Icon(Icons.Filled.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
                 if (showChanges) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     SheetRow("Changes", "Files Claude changed in this folder", clickLabel = "Open changes", onClick = { onClose(); vm.chats.openChanges() }) { RowChevron() }
