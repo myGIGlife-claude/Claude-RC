@@ -17,9 +17,9 @@ set -uo pipefail
 # and tokens in Claude's settings env, 11 = custom API keys, 12 = Google Play,
 # 13 = Android signing keys, 14 = YouTube, 15 = mcp/plugins/disconnect and
 # session previews, 16 = in-app chat (PIN), 17 = chat uploads + chat log,
-# 18 = MCP sign-in, 19 = repo delete/rename/visibility, 20 = doctor-start, 21 = chat-file, 22 = chat mode, 23 = chat model, 24 = chat questions, 25 = team, 26 = cluster (accounts + usage), 27 = per-chat workers, 32 = cluster-config (per-chat parallel tasks, hand back to main near the 5 h limit), 30 = push (push-config/-register/-session/-test, sessions.push_done), 33 = skills-update, 34 = migrate (migrate-plan/-keygen/-authorize/-send/-passphrase/-status/-restore), 35 = migrate verify/user/signout/reboot (migrate-sudo-check/-create-user/-verify/-signout-old/-reboot), 36 = migrate-clone + a login key and apt tools in migrate-create-user, 37 = worker kinds (worker-add <name> [claude|codex|gemini], kind in worker-list/cluster; Gemini signs in with worker-set-key), 38 = set-secret-file, _FILE/_CREDENTIALS endings, 39 = hosts (host-list/-probe/-add/-test/-remove/-session/-attach), 40 = host-keygen, auth generated, 41 = host-harden, 42 = host-keyimport, 43 = Google Drive backup (drive-login-start/-poll, drive-status/-passphrase/-backup/-backup-status/-list/-delete/-schedule/-logout/-restore)., 44 = host-authorize, 45 = host-key-export, 46 = knowledge-status/-schedule/-refresh, 47 = General chat (general-list/-new/-open/-rename/-stop/-delete, sessions general/chat_id), 50 = grok worker kind, 51 = grok account sign-in (device code; worker-login-cancel), 52 = gemini account sign-in, fail-fast quota errors, 53 = starred-chat queue (queue-status/-on/-off/-star/-log, sessions.starred), 54 = worker-rename, 55 = inbox (inbox, inbox-dismiss), 56 = no chat PIN, 58 = copy between servers (copy-list/-keygen/-authorize/-probe/-send/-status/-apply/-cancel)
+# 18 = MCP sign-in, 19 = repo delete/rename/visibility, 20 = doctor-start, 21 = chat-file, 22 = chat mode, 23 = chat model, 24 = chat questions, 25 = team, 26 = cluster (accounts + usage), 27 = per-chat workers, 32 = cluster-config (per-chat parallel tasks, hand back to main near the 5 h limit), 30 = push (push-config/-register/-session/-test, sessions.push_done), 33 = skills-update, 34 = migrate (migrate-plan/-keygen/-authorize/-send/-passphrase/-status/-restore), 35 = migrate verify/user/signout/reboot (migrate-sudo-check/-create-user/-verify/-signout-old/-reboot), 36 = migrate-clone + a login key and apt tools in migrate-create-user, 37 = worker kinds (worker-add <name> [claude|codex|gemini], kind in worker-list/cluster; Gemini signs in with worker-set-key), 38 = set-secret-file, _FILE/_CREDENTIALS endings, 39 = hosts (host-list/-probe/-add/-test/-remove/-session/-attach), 40 = host-keygen, auth generated, 41 = host-harden, 42 = host-keyimport, 43 = Google Drive backup (drive-login-start/-poll, drive-status/-passphrase/-backup/-backup-status/-list/-delete/-schedule/-logout/-restore)., 44 = host-authorize, 45 = host-key-export, 46 = knowledge-status/-schedule/-refresh, 47 = General chat (general-list/-new/-open/-rename/-stop/-delete, sessions general/chat_id), 50 = grok worker kind, 51 = grok account sign-in (device code; worker-login-cancel), 52 = gemini account sign-in, fail-fast quota errors, 53 = starred-chat queue (queue-status/-on/-off/-star/-log, sessions.starred), 54 = worker-rename, 55 = inbox (inbox, inbox-dismiss), 56 = no chat PIN, 58 = copy between servers (copy-list/-keygen/-authorize/-probe/-send/-status/-apply/-cancel), 59 = chat-fork + session-worktree
 # Bump when the app starts needing a new server feature.
-SCRIPT_API=58
+SCRIPT_API=59
 CLAUDERC_REPO="${CLAUDERC_REPO:-myGIGlife-claude/Claude-RC}"
 CLAUDERC_RAW="${CLAUDERC_RAW:-https://raw.githubusercontent.com}"
 CLAUDERC_API="${CLAUDERC_API:-https://api.github.com}"
@@ -1250,14 +1250,35 @@ conversation_id() {
   [[ "$sid" =~ ^[0-9a-f-]{36}$ ]] && printf '%s' "$sid"
 }
 
+# live_conversation <session>: the conversation its running Claude reports in ~/.claude/sessions/<pid>.json, or nothing.
+# Needed since a fork shares its folder: "newest transcript in the folder" can belong to the other session.
+live_conversation() {
+  local pp c sid
+  pp="$(tmux display-message -p -t "=$1:" '#{pane_pid}' 2>/dev/null)" || return 0
+  [[ "$pp" =~ ^[0-9]+$ ]] || return 0
+  for c in "$pp" $(pgrep -P "$pp" 2>/dev/null); do
+    sid="$(jq -r '.sessionId // empty' "$HOME/.claude/sessions/$c.json" 2>/dev/null)"
+    [[ "$sid" =~ ^[0-9a-f-]{36}$ ]] && { printf '%s' "$sid"; return 0; }
+  done
+  return 0
+}
+
+# session_conversation <session> <dir>: the session's own conversation id if its transcript exists, else the folder's newest.
+session_conversation() {
+  local sid
+  sid="$(live_conversation "$1")"
+  [[ -n "$sid" && -f "$HOME/.claude/projects/$(claude_proj_slug "$2")/$sid.jsonl" ]] && { printf '%s' "$sid"; return 0; }
+  conversation_id "$2"
+}
+
 # resume_session <name> <dir> <conversation id>: start <name>'s session in <dir> resuming that conversation.
 # Fails, leaving nothing running under that name, if Claude didn't stay up (the caller then starts fresh).
 resume_session() {
-  local name="$1" dir="$2" sid="$3" sess pp=""
+  local name="$1" dir="$2" sid="$3" extra="${4:-}" sess pp=""   # extra: fixed flags only (--fork-session)
   sess="$(session_name "$name")"
   trust_folder "$dir"
   if tmux new-session -d -s "$sess" -c "$dir" \
-    "env -u ANTHROPIC_API_KEY claude --remote-control $(printf %q "$name") --resume $sid; exec bash"; then
+    "env -u ANTHROPIC_API_KEY claude --remote-control $(printf %q "$name") --resume $sid${extra:+ $extra}; exec bash"; then
     settle_pane "$sess" "$dir"
     autostart_save
     sleep 4
@@ -1290,7 +1311,8 @@ do_restart() {
   valid_project "$name" || api_err invalid_name "The folder name '$name' can't be used as a session name."
   # A General chat keeps its chat-<id> name (its folder is just <id>).
   general_dir_of "$sess" >/dev/null && name="$sess"
-  sid="$(conversation_id "$dir")"
+  [[ "$sess" =~ -fork-[0-9]+$ ]] && name="$sess"   # a fork shares its folder: keep its own name
+  sid="$(session_conversation "$sess" "$dir")"
   tmux kill-session -t "=$sess" 2>/dev/null
   STARTED_SESSION="$(session_name "$name")"
   [[ -n "$sid" ]] && resume_session "$name" "$dir" "$sid" && resumed=true
@@ -1308,6 +1330,47 @@ do_restart() {
     --argjson w "$waiting" --arg t "$screen" \
     '{session:$s, path:$p, restarted:true, resumed:$r, conversation:(if $r then $id else null end),
       waiting:$w, text:(if $w then $t else null end)}')"
+}
+
+# chat-fork <session>: a new session <session>-fork-<n> in the same folder that continues this conversation
+# (claude --resume <id> --fork-session); the original keeps going untouched. Answers the new session's name.
+do_chat_fork() {
+  [[ $# -eq 1 ]] || bad_args "usage: chat-fork <session>"
+  chat_session "$1"
+  local sess="$CHAT_SESS" dir sid base name n
+  general_dir_of "$sess" >/dev/null && api_err invalid_name "General chats can't be forked yet."
+  dir="$(session_dir "$sess")"
+  [[ -d "$dir" ]] || api_err internal "Couldn't find the folder of session '$sess'."
+  sid="$(session_conversation "$sess" "$dir")"
+  [[ -n "$sid" ]] || api_err no_conversation "This chat has no conversation to fork yet. Send a message first."
+  base="$sess"; [[ "$sess" =~ ^(.+)-fork-[0-9]+$ ]] && base="${BASH_REMATCH[1]}"   # a fork of a fork: <base>-fork-<next>
+  for ((n = 1; n < 100; n++)); do tmux has-session -t "=$base-fork-$n" 2>/dev/null || break; done
+  name="$base-fork-$n"
+  ((n < 100)) && valid_project "$name" || api_err invalid_name "No free fork name for '$sess'."
+  resume_session "$name" "$dir" "$sid" --fork-session || api_err internal "Claude couldn't fork the conversation."
+  api_confirm_remote_control "$name"
+  api_ok "$(jq -cn --arg s "$name" --arg p "$dir" --arg id "$sid" '{session:$s, path:$p, forked_from:$id}')"
+}
+
+# session-worktree <project>: `git worktree add <projects>/<project>-wt-<id> -b wt/<id>` from the project's current
+# commit, then a session there. Plain git, not `claude --worktree`: the folder must be the session's own (transcripts,
+# autostart and restart all find a session by its folder). Never removes anything.
+do_session_worktree() {
+  [[ $# -eq 1 ]] || bad_args "usage: session-worktree <project>"
+  valid_project "$1" || api_err invalid_name "Invalid project name."
+  local repo="$PROJECTS_DIR/$1" id name dir err
+  [[ -e "$repo/.git" ]] || api_err invalid_name "No git project named '$1' on the server."
+  need git
+  id="$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
+  [[ "$id" =~ ^[0-9a-f]{6}$ ]] || api_err internal "Couldn't make a worktree name."
+  name="$1-wt-$id"; dir="$PROJECTS_DIR/$name"
+  valid_project "$name" || api_err invalid_name "The project name is too long for a worktree."
+  [[ ! -e "$dir" ]] || api_err repo_exists "$dir already exists. Try again."
+  git -C "$repo" show-ref --verify --quiet "refs/heads/wt/$id" && api_err repo_exists "Branch wt/$id already exists. Try again."
+  err="$(t 60 git -C "$repo" worktree add "$dir" -b "wt/$id" 2>&1 </dev/null 3>&- 9>&-)" ||
+    api_err internal "git couldn't add the worktree: $(tail -n 2 <<<"$err")"
+  api_start_session "$name"
+  api_ok "$(jq -cn --arg s "$STARTED_SESSION" --arg p "$dir" --arg b "wt/$id" '{session:$s, path:$p, branch:$b}')"
 }
 
 do_tail() {
@@ -4446,9 +4509,12 @@ do_chat_pin_set() {
 
 # The session's live conversation file (newest transcript in its project folder).
 chat_transcript() {
-  local sess="$1" dir
+  local sess="$1" dir pdir sid
   dir="$(session_dir "$sess")"
-  ls -t "$HOME/.claude/projects/$(claude_proj_slug "$dir")/"*.jsonl 2>/dev/null | head -n 1
+  pdir="$HOME/.claude/projects/$(claude_proj_slug "$dir")"
+  sid="$(live_conversation "$sess")"   # its own conversation first: a fork shares the folder
+  [[ -n "$sid" && -f "$pdir/$sid.jsonl" ]] && { printf '%s\n' "$pdir/$sid.jsonl"; return 0; }
+  ls -t "$pdir/"*.jsonl 2>/dev/null | head -n 1
 }
 
 # chat_session <arg>: validated, running session name in CHAT_SESS (or the call ends).
@@ -7162,6 +7228,8 @@ api_main() {
     run)                 do_run "$@" ;;
     claude-cmd)          do_claude_cmd "$@" ;;
     restart)             do_restart "$@" ;;
+    chat-fork)           do_chat_fork "$@" ;;
+    session-worktree)    do_session_worktree "$@" ;;
     keys)                do_keys "$@" ;;
     set-secret)          do_set_secret "$@" ;;
     set-secret-file)     do_set_secret_file "$@" ;;

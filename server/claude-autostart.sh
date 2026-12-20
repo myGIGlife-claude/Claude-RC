@@ -36,10 +36,22 @@ save() {
   tmp="$(mktemp)"
   # (tmux turns tabs into "_", so fields are split on a marker instead)
   # General chats (chat-<id> started in .../<id>) are left out: they resume when opened, not at boot.
-  tmux list-panes -a -F '#{session_name}@@#{pane_current_path}@@#{pane_start_command}@@#{pane_current_command}@@#{session_path}' |
+  # A third column, when Claude reports it (~/.claude/sessions/<pid>.json), is the session's own conversation:
+  # a forked chat shares its folder, so "the folder's newest transcript" would resume the wrong one.
+  local s d pp c sid
+  tmux list-panes -a -F '#{session_name}@@#{pane_current_path}@@#{pane_start_command}@@#{pane_current_command}@@#{session_path}@@#{pane_pid}' |
     awk -F'@@' '($3 ~ /claude/ || $4 == "claude") && $1 !~ /^(claude-login|aws-sso-login|mcp-auth|claude-doctor|worker-login-.*)$/ &&
       !($1 ~ /^chat-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]$/ && $5 ~ ("/" substr($1, 6) "$")) &&
-      !seen[$1]++ { print $1 "\t" $2 }' >"$tmp"
+      !seen[$1]++ { print $1 "\t" $2 "\t" $6 }' |
+    while IFS=$'\t' read -r s d pp; do
+      sid=""
+      for c in $pp $(pgrep -P "$pp" 2>/dev/null || true); do
+        sid="$(jq -r '.sessionId // empty' "$HOME/.claude/sessions/$c.json" 2>/dev/null || true)"
+        [[ "$sid" =~ ^[0-9a-f-]{36}$ ]] && break
+        sid=""
+      done
+      printf '%s\t%s%s\n' "$s" "$d" "${sid:+$'\t'$sid}"
+    done >"$tmp"
   mv "$tmp" "$LIST"
   log "saved $(wc -l <"$LIST") session(s)"
 }
@@ -57,8 +69,8 @@ restore() {
     sleep 5
   done
 
-  local sess dir name sid cmd
-  while IFS=$'\t' read -r sess dir; do
+  local sess dir name sid cmd own
+  while IFS=$'\t' read -r sess dir own; do
     [[ -z "$sess" ]] && continue
     if [[ ! -d "$dir" ]]; then
       log "$sess: folder $dir is gone — skipping"
@@ -72,6 +84,7 @@ restore() {
     # Pick up the project's last conversation (the newest transcript), so a
     # restart doesn't leave a blank chat; start fresh if that can't resume.
     sid="$(ls -t "$HOME/.claude/projects/${dir//[^A-Za-z0-9]/-}/"*.jsonl 2>/dev/null | head -n 1 | xargs -r basename | sed 's/\.jsonl$//' || true)"
+    [[ "$own" =~ ^[0-9a-f-]{36}$ && -f "$HOME/.claude/projects/${dir//[^A-Za-z0-9]/-}/$own.jsonl" ]] && sid="$own"
     [[ "$sid" =~ ^[0-9a-f-]{36}$ ]] || sid=""
     cmd="env -u ANTHROPIC_API_KEY claude --remote-control $(printf %q "$name")"
     [[ -n "$sid" ]] && cmd="$cmd --resume $sid || $cmd"

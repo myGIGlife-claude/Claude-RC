@@ -54,7 +54,7 @@ internal fun modeLabel(mode: String): String = when (mode) { "auto" -> "Auto"; "
 @Composable
 fun ChatControlsSheet(
     vm: MainViewModel, chat: ChatData, canChange: Boolean, speak: Boolean, onSpeak: (Boolean) -> Unit,
-    showWorkers: Boolean, onWorkers: () -> Unit, onClose: () -> Unit,
+    showWorkers: Boolean, onWorkers: () -> Unit, onClose: () -> Unit, onFork: (() -> Unit)? = null,
 ) {
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onClose,
@@ -104,6 +104,10 @@ fun ChatControlsSheet(
                 if (showWorkers) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     SheetRow("Workers & servers", "Accounts and servers this chat can use", clickLabel = "Open workers and servers", onClick = { onClose(); onWorkers() }) { RowChevron() }
+                }
+                if (onFork != null) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    SheetRow("Fork this chat", "A new session that carries on from here; this one stays as it is", clickLabel = "Fork this chat", onClick = { onClose(); onFork() }) { RowChevron() }
                 }
             }
         }

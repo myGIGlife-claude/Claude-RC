@@ -147,6 +147,10 @@ class LauncherApi(
 
     suspend fun start(project: String): StartResult { requireName(project); return call("start $project") }
     suspend fun stop(project: String): StopResult { requireName(project); return call("stop $project") }
+    /** A new session `<session>-fork-<n>` continuing this chat's conversation (claude --resume <id> --fork-session). */
+    suspend fun chatFork(session: String): StartResult { requireName(session); return call("chat-fork $session", timeoutMs = 60_000) }
+    /** A new git worktree `<project>-wt-<id>` (branch `wt/<id>`) next to the project, with a session in it. */
+    suspend fun sessionWorktree(project: String): StartResult { requireName(project); return call("session-worktree $project", timeoutMs = 120_000) }
     suspend fun tail(project: String, lines: Int = 40): TailResult {
         requireName(project)
         return call("tail $project --lines ${lines.coerceIn(1, 200)}")
