@@ -52,6 +52,14 @@ save() {
       done
       printf '%s\t%s%s\n' "$s" "$d" "${sid:+$'\t'$sid}"
     done >"$tmp"
+  # Found no Claude sessions, but tmux is up: almost always a crash/partial restore
+  # mid-boot, not the user closing every session. Overwriting here would wipe a good
+  # saved list (once cost 26 sessions). Keep the last list, same as when tmux is down.
+  if [ ! -s "$tmp" ] && [ -s "$LIST" ]; then
+    rm -f "$tmp"
+    log "no Claude sessions found — keeping saved list of $(wc -l <"$LIST") session(s)"
+    return 0
+  fi
   mv "$tmp" "$LIST"
   log "saved $(wc -l <"$LIST") session(s)"
 }
