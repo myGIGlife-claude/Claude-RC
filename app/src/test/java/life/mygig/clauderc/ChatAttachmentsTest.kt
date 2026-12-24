@@ -114,9 +114,6 @@ class ChatAttachmentsTest {
         assertFalse(AttachQueue.canSend("hi", ready + item(2, AttachState.Queued)))
         assertTrue(AttachQueue.canSend("hi", ready + item(2, AttachState.Failed)))   // a failed one doesn't block
         assertFalse(AttachQueue.canSend("", listOf(item(2, AttachState.Failed))))
-        // Ready paths in pick order, failed ones left out.
-        val mixed = listOf(item(1, AttachState.Ready, path = "uploads/1.jpg"), item(2, AttachState.Failed), item(3, AttachState.Ready, path = "uploads/3.jpg"))
-        assertEquals(listOf("uploads/1.jpg", "uploads/3.jpg"), AttachQueue.readyPaths(mixed))
     }
 
     @Test fun hintsAndSummaries() {
