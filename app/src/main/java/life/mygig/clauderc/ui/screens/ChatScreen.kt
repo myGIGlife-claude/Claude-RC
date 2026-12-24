@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.activity.result.PickVisualMediaRequest
 import life.mygig.clauderc.ui.vm.AttachQueue
+import life.mygig.clauderc.ui.vm.parsePromptMenu
 import life.mygig.clauderc.ui.vm.PHOTO_PICK_MAX
 import life.mygig.clauderc.ui.components.FoldedRow
 import life.mygig.clauderc.ui.components.Hub
@@ -441,18 +442,32 @@ private fun AnnotatedString.Builder.appendLinked(segment: String, style: TextLin
 /** Claude is asking something (permission, MCP approval): its screen and the answer keys. */
 @Composable
 private fun PromptCard(vm: MainViewModel, screen: String, enabled: Boolean) {
+    val menu = remember(screen) { parsePromptMenu(screen) }
     Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), shape = RoundedCornerShape(20.dp), color = MaterialTheme.statusColors.warnContainer, contentColor = MaterialTheme.statusColors.onWarnContainer) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Claude is asking", color = MaterialTheme.statusColors.warnText,fontWeight = FontWeight.SemiBold)
-            Box(Modifier.fillMaxWidth().background(Term.Bg, RoundedCornerShape(10.dp)).padding(10.dp)) {
-                Text(screen.lines().takeLast(10).joinToString("\n"), color = Term.Fg, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("1" to "1", "2" to "2", "3" to "3", "Up" to "↑", "Down" to "↓", "Escape" to "Esc").forEach { (k, l) ->
-                    OutlinedButton(onClick = { vm.chats.chatKey(k) }, enabled = enabled, contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.weight(1f)) { Text(l, maxLines = 1) }
+            if (menu != null) {
+                // A recognised menu (plan approval, permission, trust): real labeled buttons. The digit
+                // key both picks and confirms the option, same as the AskUserQuestion card does.
+                if (menu.question.isNotBlank()) Text(menu.question, fontWeight = FontWeight.Medium)
+                menu.options.forEach { o ->
+                    val label = "${o.key}. ${o.label}"
+                    if (o.selected) Button(onClick = { vm.chats.chatKey(o.key) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(label) }
+                    else OutlinedButton(onClick = { vm.chats.chatKey(o.key) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(label) }
                 }
+                TextButton(onClick = { vm.chats.chatKey("Escape") }, enabled = enabled) { Text("Cancel (Esc)") }
+            } else {
+                // Not a numbered menu (free-text question, arrow-only picker): raw screen + keys.
+                Box(Modifier.fillMaxWidth().background(Term.Bg, RoundedCornerShape(10.dp)).padding(10.dp)) {
+                    Text(screen.lines().takeLast(10).joinToString("\n"), color = Term.Fg, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("1" to "1", "2" to "2", "3" to "3", "Up" to "↑", "Down" to "↓", "Escape" to "Esc").forEach { (k, l) ->
+                        OutlinedButton(onClick = { vm.chats.chatKey(k) }, enabled = enabled, contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.weight(1f)) { Text(l, maxLines = 1) }
+                    }
+                }
+                Button(onClick = { vm.chats.chatKey("Enter") }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("Enter ⏎") }
             }
-            Button(onClick = { vm.chats.chatKey("Enter") }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("Enter ⏎") }
         }
     }
 }
