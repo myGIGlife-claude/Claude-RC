@@ -1,9 +1,10 @@
-Last updated: 2026-12-20 UTC
+Last updated: 2026-12-24 23:15 UTC
 
 ## Goal
 cLaudeRC: an Android app plus server scripts to run, watch, chat with and manage Claude Code sessions on your own server from a phone.
 
 ## Current task
+Audit fixes 2026-12-24 (branch fix/audit-findings, all 11 findings): merge on green, install on the server, no session restarts.
 P0 parity done 2026-12-20 (PRs #273-#282, SCRIPT_API 61 installed). Jonathan: Update now, then try on the phone: effort/Fast, Camera, share into a chat, tool cards + todo chip + Changes, search/copy/unread dots, push switches + notify once, Fork / new worktree. Known: server test copy/restore jobs flake ("The job stopped unexpectedly") on CI now and then; fix next.
 Fix-all pass done 2026-11-28 (PRs #254-#266), server scripts installed (main b42a1b3+). Q3b real queue run passed 2026-11-28 (paused on the 7d limit, resumed 18:02, two chats took turns, each finished T1, "plan empty" ended them); test folders deleted, queue off.
 Open:
@@ -51,6 +52,7 @@ Orchestrator splits work into small tasks and picks the cheapest model that does
 - [ ] Decisions: branch protection ruleset on main (stops merging with red CI); Grok video (blocked by zero data retention even with an R2 bucket; the Antigravity worker was advised against, consumer-terms risk) drop or pursue; Gemini free tier is 20 requests a day, so use a paid key or accept fail-fast; GitHub token with `delete_repo` if repo delete is wanted; claude-mem via OmniRoute (offered, undecided).
 
 ## Decisions
+- 2026-12-24: the Dec 24 reset emptied the autostart list; #284 was only a guard. The list is now written beside itself and synced before the rename, and restore reads it before the network wait. Root cause inferred, not reproduced.
 - 2026-11-16: Default model is Opus (settings.json), Fable via /model or Agent model only when Opus is not enough; the task breakdown is shown and work starts without waiting; PLAN.md stays the only task list (not the claude-mem list). Master CLAUDE.md replaced by Fable's reviewed version; "ask first" tools (DNS, mail, OVH, X posts) now need approval each time.
 - 2026-11-16: Queue: all the time, maximum usage, self-merge on green CI, stop only for a direct question or the hard-stop list.
 - 2026-11-16: Jonathan: go with every open task, but iOS is paused (he uses Android only).

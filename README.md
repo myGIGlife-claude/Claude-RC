@@ -53,7 +53,7 @@ Full steps and what each part does are under [Install on the phone](#install-on-
 <td>
 
 - Every Claude Code session on your server, with **status lights** (amber needs you, green working, grey idle) and its last lines. Two tabs: **Code chat** (your projects) and **General chat** (plain conversations that aren't tied to a project; saved ones can be reopened).
-- **Chat** inside the app behind a chat PIN: tool steps folded, Claude's questions as tappable options, **Stop**, one controls sheet (model, permission mode, read-aloud, **Permissions**, workers), a one-tap Workers and servers button, files Claude sends, 📎 to send several photos or files at once.
+- **Chat** inside the app: tool steps folded, Claude's questions as tappable options, **Stop**, one controls sheet (model, permission mode, read-aloud, **Permissions**, workers), a one-tap Workers and servers button, files Claude sends, 📎 to send several photos or files at once.
 - Code and commands in replies get a **Copy** box (also `! command` lines); a whole-reply Copy sits next to Play. `/clear`, `/reset` and `/new` empty the chat view at once.
 - **Permissions screen** (also `/permissions`): edit Claude's allow, ask and deny rules and default mode for a session, at user, project or local level.
 - A full-screen **log** with answer keys (1 2 3 ↑ ↓ y n Esc Enter) for anything the chat can't show.
@@ -217,9 +217,8 @@ Also: **servers** (add as many as you like, they all use this phone's key), **pl
 <td><img src="docs/screens/details.png" width="200" alt="A connection's details"></td>
 <td><img src="docs/screens/install-plugin.png" width="200" alt="Install a plugin"></td>
 <td><img src="docs/screens/run-command.png" width="200" alt="Run a command"></td>
-<td><img src="docs/screens/chat-pin.png" width="200" alt="Chat PIN"></td>
 </tr>
-<tr><td align="center">Details</td><td align="center">Install a plugin</td><td align="center">Run a command</td><td align="center">Chat PIN</td></tr>
+<tr><td align="center">Details</td><td align="center">Install a plugin</td><td align="center">Run a command</td></tr>
 <tr>
 <td><img src="docs/screens/ios-sessions.png" width="200" alt="iPhone: Sessions"></td>
 <td><img src="docs/screens/ios-chat.png" width="200" alt="iPhone: Chat"></td>
@@ -283,7 +282,7 @@ Five tabs, the same tile style throughout: **Sessions · Projects · New · Clau
 | --- | --- | --- |
 | **New** | Name (validated live), owner and visibility chips, “Start Claude now” | Create → repo link + **Open in Claude** |
 | **Projects** | Your repos as tiles, newest first: running / on server / GitHub only, private/public, org | Chips: **Running** (default), **On server**, **All**, **Archived** (repos archived on GitHub, kept out of All); search; tap for Open in Claude, clone/pull + start, stop, log, GitHub, rename, make public/private, delete (type `delete` to confirm); long-press a running one for its log |
-| **Sessions** | Two pill tabs, **Code chat** and **General chat** (plain conversations, each in its own folder, saved ones listed as Running / Saved). Each running Claude session with its last lines, status dot, a 🔔 bell for “finished” push alerts, and an amber **needs an answer** card when it's waiting on a question (e.g. approving a new MCP server) | **Chat** right in the app (behind a chat PIN: messages from Claude's own conversation, tool steps as short lines, tappable links, Claude's multiple-choice questions as tappable options, **Stop** while it works, a chip to switch model and one to cycle Claude's permission mode, a 🔊 switch that reads replies aloud (stays on until you turn it off) with Play/Pause under every reply, files Claude sends shown inline (image thumbnails, tap to zoom; **Save** for others), 📎 to send a file or photo into the project's `uploads/` folder; the same conversation as in the Claude app), **Open in Claude app** (menu), **Log** (a full-screen green-on-black terminal with A−/A+, live refresh and answer keys 1/2/3, ↑/↓, y/n, Esc, Enter), safe **Restart** / **Restart all** (reopens the same conversation, waits if Claude is busy), Stop; with App lock on, **Run a command** (terminal-style, type or paste, optional sudo password, keeps a scrollback of runs) |
+| **Sessions** | Two pill tabs, **Code chat** and **General chat** (plain conversations, each in its own folder, saved ones listed as Running / Saved). Each running Claude session with its last lines, status dot, a 🔔 bell for “finished” push alerts, and an amber **needs an answer** card when it's waiting on a question (e.g. approving a new MCP server) | **Chat** right in the app (messages from Claude's own conversation, tool steps as short lines, tappable links, Claude's multiple-choice questions as tappable options, **Stop** while it works, a chip to switch model and one to cycle Claude's permission mode, a 🔊 switch that reads replies aloud (stays on until you turn it off) with Play/Pause under every reply, files Claude sends shown inline (image thumbnails, tap to zoom; **Save** for others), 📎 to send a file or photo into the project's `uploads/` folder; the same conversation as in the Claude app), **Open in Claude app** (menu), **Log** (a full-screen green-on-black terminal with A−/A+, live refresh and answer keys 1/2/3, ↑/↓, y/n, Esc, Enter), safe **Restart** / **Restart all** (reopens the same conversation, waits if Claude is busy), Stop; with App lock on, **Run a command** (terminal-style, type or paste, optional sudo password, keeps a scrollback of runs) |
 | **Claude** | Claude Code's version and three pill tabs: **Accounts** (cLaudeCluster: every Claude account with usage bars that fill with what is used, plan, email, role, mode, tokens used on this server), **Plugins** (installed plugins as tiles with a status light: green on and current, yellow update available, red can't check, hollow off; the tab shows a dot when any update is waiting), **Tools** (Doctor, Full checkup, Update Claude, other `claude` commands, marketplaces) | Accounts: **+ Add account** (signs in with a link and a code), **Sign in / Re-sign in**, **Mode**, **Tasks**, **Remove**. Plugins: tap a plugin to enable, disable, update or uninstall; **+ Install** searches every plugin across your marketplaces. Tools: **Doctor**, **Full checkup** (runs `/doctor` in its own session, shown in the chat), **Update Claude**, **+ Add marketplace** |
 | **Connections** | Everything Claude on your server is connected to as list rows, in three pill tabs: **Logins** (Core: Claude, GitHub; Services: AWS, GitLab, Docker/GHCR, YouTube, Cloudflare, Vercel, MXroute, OVHcloud, ...), **MCP** (found automatically: your own, plugin ones and claude.ai connectors, with a live health dot, refreshed every 5 min), **Keys** (Android signing keys, an Apple developer key, custom API keys). Server update card on top. | Tap a tile for its details: status, public info, the variable names sessions get (never values), **Edit** (new key), **Test now**, **Disconnect/Remove**. **+** (top right) connects a new service from a searchable A-Z list (AWS, GitLab, Docker/GHCR, Cloudflare, Vercel, Netlify, Fly.io, Railway, Supabase, Neon, npm, Stripe, Hugging Face, Backblaze B2, Google Cloud, Firebase, MXroute, OVHcloud, Google Play Console, YouTube with a `youtube-upload` command for every session, an **Android signing key**, an **Apple developer account** (App Store Connect key for iOS builds), or any **Custom API key**); it installs the CLI if needed, then asks for credentials. |
 
@@ -344,7 +343,7 @@ Needs the server scripts to be up to date (the app says so on Connections).
 
 A native SwiftUI app lives in [`ios/`](ios/) (iOS 16+, iPhone and iPad). It talks to the same
 server over SSH with its own Ed25519 key in the Keychain, and has the core screens:
-**Sessions**, **Chat** (PIN, Claude's questions, Stop, queued messages), **Projects** and **New project**,
+**Sessions**, **Chat** (Claude's questions, Stop, queued messages), **Projects** and **New project**,
 a **Terminal** with answer keys, and **Settings**. Pictures of it are under *More screens* above.
 
 **Status:** it builds on GitHub Actions (`.github/workflows/ios.yml`, an unsigned IPA artifact) but is not on
@@ -402,14 +401,8 @@ can compare. The app tells you when the server scripts need an update.
   phone's key) and Run a command; it also hides the app from the Recents
   screen. Everyday actions (start, stop, restart, create, install, connect)
   don't ask again: they're what the Claude app itself does.
-- In-app chat needs a second secret, a chat PIN (6–12 digits), asked when
-  a chat opens and again after any trip away from the app, unless you chose
-  "don't ask again" for 30 min / 1 h / 4 h. It exists only in
-  `~/.config/claude-launcher/chat-pin` (mode 600) on the server, which is how
-  you recover it; no action returns it and the app never stores it. Every chat
-  call carries it and the server checks it; 5 wrong PINs lock chat for 30
-  minutes (or until you delete `~/.config/claude-launcher/chat-locked`). Chat
-  opens and sends are logged (without contents) in
+- In-app chat is guarded by App lock; the server asks for nothing more than
+  this phone's key. Chat opens and sends are logged (without contents) in
   `~/.local/state/claude-launcher/chat.log`.
 - The runner never uses `eval` or a shell on the request string; it only
   accepts known subcommands with validated arguments.

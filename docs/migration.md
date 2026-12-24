@@ -105,7 +105,7 @@ The phone's key is the same for every server. The command also installs the auto
 
 ```bash
 rsync -aH --info=progress2 you@OLD:~/.claude/            ~/.claude/              # settings, plugins, skills, memory, chat history
-rsync -aH --info=progress2 --exclude=/migrate you@OLD:~/.config/claude-launcher/ ~/.config/claude-launcher/   # keys, workers' logins, push config, chat PIN (not the Migrate transfer key)
+rsync -aH --info=progress2 --exclude=/migrate you@OLD:~/.config/claude-launcher/ ~/.config/claude-launcher/   # keys, workers' logins, push config (not the Migrate transfer key)
 rsync -aH --info=progress2 you@OLD:~/.agents/            ~/.agents/              # `npx skills` lock file and skills
 rsync -aH --info=progress2 you@OLD:~/.config/gh/         ~/.config/gh/           # GitHub login
 # only if you use them: ~/.aws ~/.config/glab-cli ~/.config/stripe ~/.config/b2 ~/.gitconfig ~/.docker

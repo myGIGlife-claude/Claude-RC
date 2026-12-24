@@ -45,7 +45,7 @@ CUSTOM_NAME_RE='^[A-Z][A-Z0-9_]{0,55}_(KEY|TOKEN|SECRET|PASSWORD|USERNAME|USER|S
 TOKEN_SERVICES="cloudflare vercel netlify fly railway supabase neon npm stripe huggingface b2 gcp firebase mxroute ovh googleplay youtube"
 
 # A question on Claude's screen: a confirm footer, a y/n, a numbered menu with the cursor on it, or the auto-mode opt-in.
-WAIT_RE='Enter to confirm|\(y/n\)|^ *❯ [0-9]+\. |Auto mode lets Claude'
+WAIT_RE='[Ee]nter to confirm|\(y/n\)|^ *❯ [0-9]+\. |Auto mode lets Claude'
 CLAUDE_LOGIN_SESSION="claude-login"
 AWS_LOGIN_SESSION="aws-sso-login"
 ATTACH_DIR="$LAUNCHER_CONFIG_DIR/attach"     # which workers each project's chat may hand work to (read by clauderc-team)
@@ -197,10 +197,13 @@ worker_auth() {
 
 claude_logged_in() { [[ -s "${LOGIN_CONFIG_DIR:-$HOME/.claude}/.credentials.json" ]]; }
 
-# Prints missing scopes, space separated. admin:org / write:org cover read:org.
+# github_me: GitHub's answer about the logged-in user, headers (with the token's scopes) and JSON.
+github_me() { t 20 gh api -i user 2>/dev/null </dev/null | tr -d '\r'; }
+
+# missing_scopes [github_me answer]: prints missing scopes, space separated. admin:org / write:org cover read:org.
 missing_scopes() {
   local have
-  have="$(t 20 gh api -i user 2>/dev/null </dev/null | tr -d '\r' | grep -i '^x-oauth-scopes:' | cut -d: -f2- | tr -d ' ')"
+  have="$(printf '%s\n' "${1:-$(github_me)}" | grep -i '^x-oauth-scopes:' | cut -d: -f2- | tr -d ' ')"
   for sc in "${REQUIRED_SCOPES[@]}"; do
     if [[ "$sc" == "read:org" ]]; then
       [[ ",$have," == *",read:org,"* || ",$have," == *",write:org,"* || ",$have," == *",admin:org,"* ]] || printf "%s " "$sc"
@@ -232,6 +235,8 @@ aws_sso_configured() { grep -q "sso_" "$HOME/.aws/config" 2>/dev/null; }
 # Pre-accept Claude's "trust this folder?" prompt so detached sessions don't hang on it
 trust_folder() {
   local dir="$1" cfg="$HOME/.claude.json" tmp
+  # Already trusted (most starts): don't rewrite a file every running Claude also writes.
+  jq -e --arg d "$dir" '.projects[$d].hasTrustDialogAccepted == true' "$cfg" >/dev/null 2>&1 && return 0
   [[ -s "$cfg" ]] || echo '{}' >"$cfg"
   tmp="$(mktemp "$cfg.XXXXXX")"   # same filesystem, so the mv is atomic
   if jq --arg d "$dir" '.projects[$d].hasTrustDialogAccepted = true' "$cfg" >"$tmp"; then
@@ -251,7 +256,7 @@ autostart_save() {
   [[ -f "$AUTOSTART_LIST" ]] || return 0
   tmp="$(mktemp "$AUTOSTART_LIST.XXXXXX")" || return 0
   awk -F'\t' '!($1 ~ /^chat-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]$/ && $2 ~ ("/" substr($1, 6) "$"))' \
-    "$AUTOSTART_LIST" >"$tmp" && mv "$tmp" "$AUTOSTART_LIST" || rm -f "$tmp"
+    "$AUTOSTART_LIST" >"$tmp" && sync "$tmp" && mv "$tmp" "$AUTOSTART_LIST" || rm -f "$tmp"
 }
 
 # Drop a session from claude-autostart's list. Needed when it can't see the
@@ -261,7 +266,7 @@ autostart_forget() {
   local sess="$1" tmp
   [[ -f "$AUTOSTART_LIST" ]] || return 0
   tmp="$(mktemp "$AUTOSTART_LIST.XXXXXX")" || return 0
-  awk -F'\t' -v s="$sess" '$1 != s' "$AUTOSTART_LIST" >"$tmp" && mv "$tmp" "$AUTOSTART_LIST" || rm -f "$tmp"
+  awk -F'\t' -v s="$sess" '$1 != s' "$AUTOSTART_LIST" >"$tmp" && sync "$tmp" && mv "$tmp" "$AUTOSTART_LIST" || rm -f "$tmp"
 }
 
 # tmux 3.6 reports a new pane's folder as the server's own until its process has started, so a save right after
@@ -275,13 +280,27 @@ settle_pane() {
   done
 }
 
+# session_in <session> <dir>: was it started in that folder, or is it there now? my.app and my-app share one session name.
+session_in() {
+  local want paths p
+  want="$(realpath -m -- "$2")"
+  paths="$(tmux display-message -p -t "=$1:" '#{session_path}@@#{pane_current_path}' 2>/dev/null)"
+  for p in "${paths%%@@*}" "${paths##*@@}"; do
+    [[ -n "$p" ]] || continue
+    p="$(realpath -m -- "$p")"
+    [[ "$p" == "$want" || "$p" == "$want"/* ]] && return 0
+  done
+  return 1
+}
+
 # Starts the session exactly as the menu always has, so claude-autostart picks
-# it up. Returns 0 if started, 2 if already running.
+# it up. Returns 0 if started, 2 if already running, 3 if another folder's session has the name.
 launch_session() {
   local name="$1" dir="$2" sess
   sess="$(session_name "$name")"
   if tmux has-session -t "=$sess" 2>/dev/null; then
-    return 2
+    session_in "$sess" "$dir" && return 2
+    return 3
   fi
   trust_folder "$dir"
   tmux new-session -d -s "$sess" -c "$dir" \
@@ -300,6 +319,9 @@ start_session() {
   launch_session "$name" "$dir" || rc=$?
   if ((rc == 2)); then
     yellow "  $name: already running"
+    return
+  elif ((rc == 3)); then
+    red "  $name: a session named '$sess' is already running for another folder"
     return
   elif ((rc != 0)); then
     red "  $name: tmux couldn't start the session"
@@ -774,6 +796,8 @@ api_start_session() {
   launch_session "$name" "$dir" || rc=$?
   if ((rc == 2)); then
     ALREADY_RUNNING=true
+  elif ((rc == 3)); then
+    api_err invalid_name "Another project's session is already named '$STARTED_SESSION'. Stop it first, then start '$name'."
   elif ((rc != 0)); then
     api_err internal "tmux could not start the session."
   else
@@ -785,23 +809,34 @@ do_status() {
   ensure_env_hook   # keeps Claude's settings in step with the saved tokens
   copy_prune        # an expired copy key and day-old copy leftovers go
   ensure_push_hook
-  local claude_ok=false gh_ok=false gh_user="" scopes="[]" aws_ok=false aws_json="null" ident
+  local claude_ok=false gh_ok=false gh_user="" scopes="[]" aws_ok=false aws_json="null" ident me tmp pids=()
   claude_logged_in && claude_ok=true
-  if command -v gh >/dev/null 2>&1 && github_logged_in; then
-    gh_user="$(gh api user --jq .login 2>/dev/null </dev/null)"
+  # The network checks take seconds each: run them side by side.
+  tmp="$(mktemp -d)" || api_err internal "Couldn't make a temporary folder."
+  services_json >"$tmp/services" & pids+=($!)
+  if command -v gh >/dev/null 2>&1; then github_me >"$tmp/gh" & pids+=($!); fi
+  if command -v aws >/dev/null 2>&1; then
+    t 20 aws sts get-caller-identity "${AWS_ARGS[@]}" --output json >"$tmp/aws" 2>/dev/null </dev/null & pids+=($!)
+  fi
+  wait "${pids[@]}"
+  local services; services="$(<"$tmp/services")"
+  me="$(cat "$tmp/gh" 2>/dev/null)"
+  ident="$(cat "$tmp/aws" 2>/dev/null)"
+  rm -rf -- "$tmp"
+  if [[ -n "$me" ]]; then
+    gh_user="$(sed '1,/^$/d' <<<"$me" | jq -r '.login // empty' 2>/dev/null)"
     if [[ -n "$gh_user" ]]; then
       gh_ok=true
-      scopes="$(missing_scopes | tr ' ' '\n' | grep -v '^$' | jq -R . | jq -sc .)"
+      scopes="$(missing_scopes "$me" | tr ' ' '\n' | grep -v '^$' | jq -R . | jq -sc .)"
     fi
   fi
-  if command -v aws >/dev/null 2>&1 &&
-    ident="$(t 20 aws sts get-caller-identity "${AWS_ARGS[@]}" --output json 2>/dev/null </dev/null)" && [[ -n "$ident" ]]; then
+  if [[ -n "$ident" ]]; then
     aws_ok=true
     aws_json="$(jq -c '{account:.Account, arn:.Arn}' <<<"$ident")"
   fi
   local commit
   commit="$(grep -oE '^[0-9a-f]{40}$' "$INSTALLED_COMMIT_FILE" 2>/dev/null | head -n 1)"
-  api_ok "$(jq -cn --argjson services "$(services_json)" --arg commit "$commit" --argjson api "$SCRIPT_API" \
+  api_ok "$(jq -cn --argjson services "$services" --arg commit "$commit" --argjson api "$SCRIPT_API" \
     --argjson apple "$([[ -f "$APPLE_DIR/AuthKey.p8" ]] && echo true || echo false)" \
     --argjson keystores "$(ls "$KEYSTORE_DIR" 2>/dev/null | sed -n 's/\.jks$//p' | jq -Rsc 'split("\n") | map(select(. != ""))')" \
     --argjson custom "$(if [[ -f "$CUSTOM_NAMES" ]]; then jq -Rsc 'split("\n") | map(select(. != ""))' "$CUSTOM_NAMES"; else echo '[]'; fi)" \
@@ -930,38 +965,37 @@ claude_panes() {
 }
 
 # The running Claude sessions as a JSON array (what `sessions` and `migrate-plan` report).
+# One jq for the whole list: the app polls this, and a few per session took seconds.
 sessions_list_json() {
-  local s
+  local line name done_push
   # A General chat is a session named chat-<id> started in <chat dir>/<id> (session_path, which doesn't move with cd).
-  s="$(claude_panes |
-    jq -Rc --arg cd "$CHAT_DIR" --arg cr "$(realpath -m -- "$CHAT_DIR")" --arg re "$GENERAL_SESS_RE" 'split("@@")
+  while IFS= read -r line; do
+    name="${line%%@@*}"
+    session_state "$name"
+    done_push=false; [[ -e "$PUSH_DIR/$name" ]] && done_push=true
+    printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1e' "$line" "$ST_WAITING" "$ST_BUSY" "$done_push" "$ST_PREVIEW"
+  done < <(claude_panes) |
+    jq -Rsc --arg cd "$CHAT_DIR" --arg cr "$(realpath -m -- "$CHAT_DIR")" --arg re "$GENERAL_SESS_RE" \
+      --argjson now "$(date +%s)" --argjson c "$(queue_conf)" 'split("\u001e") | map(select(. != "") | split("\u001f") as $s | ($s[0] | split("@@"))
       | ((.[0] | select(test($re)) | ltrimstr("chat-")) // null) as $id
       | ($id != null and (.[6] == ($cd + "/" + $id) or .[6] == ($cr + "/" + $id))) as $g
-      | {name:.[0], dir:.[1], project:(.[1] | split("/") | last),
-      started_at:(.[4] | tonumber), attached:((.[5] | tonumber) > 0), general:$g} + (if $g then {chat_id:$id} else {} end)' |
-    jq -sc --argjson now "$(date +%s)" 'map(. + {uptime_seconds:($now - .started_at)}) | sort_by(.started_at)')"
-  # Each session's last lines, and whether it's waiting on a question or working.
-  local out="[]" row name
-  while IFS= read -r row; do
-    [[ -n "$row" ]] || continue
-    name="$(jq -r .name <<<"$row")"
-    out="$(jq -c --argjson r "$row" --argjson st "$(session_state_json "$name")" '. + [$r + $st]' <<<"$out")"
-    out="$(jq -c --argjson d "$([[ -e "$PUSH_DIR/$name" ]] && echo true || echo false)" \
-      '.[-1].push_done = $d' <<<"$out")"
-  done < <(jq -c '.[]' <<<"${s:-[]}")
-  jq -c --argjson c "$(queue_conf)" 'map(. + {starred:(.name as $n | $c.stars | index($n) != null)})' <<<"$out"
+      | .[0] as $n | (.[4] | tonumber) as $at
+      | {name:$n, dir:.[1], project:(.[1] | split("/") | last), started_at:$at, attached:((.[5] | tonumber) > 0), general:$g}
+        + (if $g then {chat_id:$id} else {} end)
+        + {uptime_seconds:($now - $at), preview:$s[4], waiting:($s[1] == "true"), busy:($s[2] == "true"), push_done:($s[3] == "true"),
+           starred:($c.stars | index($n) != null)}) | sort_by(.started_at)'
 }
 
-# session_state_json <session>: {preview, waiting, busy}: its last lines, and whether it's waiting on a question or working.
-session_state_json() {
-  local screen tail4 waiting=false busy=false
-  screen="$(tmux capture-pane -p -J -t "=$1:" 2>/dev/null | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' | tail -n 15)"
+# session_state <session>: sets ST_PREVIEW (its last lines), ST_WAITING (on a question) and ST_BUSY (working).
+session_state() {
+  local screen
+  ST_WAITING=false ST_BUSY=false
+  screen="$(tmux capture-pane -p -J -t "=$1:" 2>/dev/null </dev/null | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' | tail -n 15)"
   # Drop Claude's input box and status bar: separators, the empty ❯ prompt, mode/shortcut hints, the cost status line and the token spinner.
-  tail4="$(grep -v '^[[:space:]]*$' <<<"$screen" | grep -vE '^[─━╭╰│ ]+$|^ *❯|⏵⏵|shift\+tab|for shortcuts|← for agents|esc to interrupt|^ *⎿? *Tip:|/clear to save|Restart to update|full +\$[0-9]|last +\$[0-9]|tokens\)$' |
+  ST_PREVIEW="$(grep -v '^[[:space:]]*$' <<<"$screen" | grep -vE '^[─━╭╰│ ]+$|^ *❯|⏵⏵|shift\+tab|for shortcuts|← for agents|esc to interrupt|^ *⎿? *Tip:|/clear to save|Restart to update|full +\$[0-9]|last +\$[0-9]|tokens\)$' |
     sed -e 's/[[:space:]]*$//' -e 's/^[[:space:]]\{8,\}//' | tail -n 3 | cut -c1-120)"
-  grep -qE "$WAIT_RE" <<<"$screen" && waiting=true
-  grep -q "esc to interrupt" <<<"$screen" && busy=true
-  jq -cn --arg p "$tail4" --argjson w "$waiting" --argjson b "$busy" '{preview:$p, waiting:$w, busy:$b}'
+  grep -qE "$WAIT_RE" <<<"$screen" && ST_WAITING=true
+  grep -q "esc to interrupt" <<<"$screen" && ST_BUSY=true
 }
 
 do_sessions() {
@@ -1043,7 +1077,7 @@ do_general_list() {
     created="$(date -u -d "${id:0:4}-${id:4:2}-${id:6:2} ${id:9:2}:${id:11:2}:${id:13:2}" +%s 2>/dev/null)" || created=0
     updated="$(stat -c %Y -- "${f:-$d}" 2>/dev/null)" || updated=0
     sess="" state='{"preview":"","waiting":false,"busy":false}'
-    if [[ "$running" == *" chat-$id "* ]] && general_dir_of "chat-$id" >/dev/null; then sess="chat-$id"; state="$(session_state_json "$sess")"; fi
+    if [[ "$running" == *" chat-$id "* ]] && general_dir_of "chat-$id" >/dev/null; then sess="chat-$id"; session_state "$sess"; state="$(jq -cn --arg p "$ST_PREVIEW" --argjson w "$ST_WAITING" --argjson b "$ST_BUSY" '{preview:$p, waiting:$w, busy:$b}')"; fi
     t="$(general_title "$d" "$f")"
     # The first message never changes: keep the title it gave, so the cheap listing above has it once this chat is old.
     if [[ -n "$f" && "$t" != "New chat" && ! -e "$d/.title" ]]; then
@@ -1481,9 +1515,11 @@ clone_worker() {
   jq -cn --arg r "$repo" --argjson p "$$" '{state:"running", repo:$r, pid:$p}' >"$status"
   if err="$(t 1800 gh repo clone "$repo" "$dir" -- --quiet 2>&1 </dev/null)"; then
     if [[ "$start" == 1 ]]; then
-      launch_session "${repo#*/}" "$dir" || true
-      sess="$(session_name "${repo#*/}")"
-      api_confirm_remote_control "$sess"
+      launch_session "${repo#*/}" "$dir"
+      if (($? != 3)); then   # 3 = the name belongs to another project's session
+        sess="$(session_name "${repo#*/}")"
+        api_confirm_remote_control "$sess"
+      fi
     fi
     jq -cn --arg r "$repo" --arg s "$sess" '{state:"done", repo:$r, session:(if $s=="" then null else $s end)}' >"$status"
   else
@@ -4516,9 +4552,8 @@ do_disconnect() {
 CHAT_LOG="$API_STATE_DIR/chat.log"
 chat_log() { printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" >>"$CHAT_LOG" 2>/dev/null; }
 
-# The chat PIN was removed (SCRIPT_API 56): the app lock guards the app. Apps still send a PIN line first; it is read and ignored.
-check_pin() { :; }
-
+# The chat PIN was removed (SCRIPT_API 56): the app lock guards the app. Apps still send a PIN line first: every chat action reads
+# and drops it (read_secret_line >/dev/null).
 # chat-pin-status / chat-pin-set: kept for older apps, which ask for a PIN they think is set; any PIN works.
 do_chat_pin_status() {
   [[ $# -eq 0 ]] || bad_args "chat-pin-status takes no arguments"
@@ -4555,9 +4590,8 @@ chat_session() {
 # chat-open <session>: stdin = PIN. Just checks it (the app's gate).
 do_chat_open() {
   [[ $# -eq 1 ]] || bad_args "usage: chat-open <session>"
-  local pin sess; pin="$(read_secret_line)"; exec 0</dev/null
+  local sess; read_secret_line >/dev/null; exec 0</dev/null
   chat_session "$1"; sess="$CHAT_SESS"
-  check_pin "$pin"
   chat_log "$sess" open
   api_ok "$(jq -cn --arg s "$sess" '{session:$s}')"
 }
@@ -4567,9 +4601,8 @@ do_chat_open() {
 # whether it's working or waiting on a question (with that screen).
 do_chat_history() {
   [[ $# -eq 1 ]] || bad_args "usage: chat-history <session>"
-  local pin sess tmp; pin="$(read_secret_line)"; exec 0</dev/null
+  local sess tmp; read_secret_line >/dev/null; exec 0</dev/null
   chat_session "$1"; sess="$CHAT_SESS"
-  check_pin "$pin"
   tmp="$(mktemp)"
   chat_history_json "$sess" "$tmp"
   api_ok_file "$tmp"
@@ -4715,10 +4748,9 @@ chat_history_json() {
 # client has gone the write fails and we leave (the launcher execs us, so the pipe is the client's own).
 do_chat_watch() {
   [[ $# -eq 1 ]] || bad_args "usage: chat-watch <session>"
-  local pin have sess tok fd="" i n=0 end tmp d="$LAUNCHER_CONFIG_DIR/watch"
-  pin="$(read_secret_line)"; have="$(read_secret_line)"; exec 0</dev/null
+  local have sess tok fd="" i n=0 end tmp d="$LAUNCHER_CONFIG_DIR/watch"
+  read_secret_line >/dev/null; have="$(read_secret_line)"; exec 0</dev/null
   chat_session "$1"; sess="$CHAT_SESS"
-  check_pin "$pin"
   [[ "$have" =~ ^[A-Za-z0-9.:-]{0,120}$ ]] || have=""
   mkdir -p "$d" && chmod 700 "$d"
   for i in 1 2; do
@@ -4750,10 +4782,9 @@ do_chat_watch() {
 CHANGES_HIDDEN_RE='(^|/)\.env|\.pem$|\.key$|id_[rd]sa|credentials|secret'
 do_chat_changes() {
   [[ $# -eq 1 ]] || bad_args "usage: chat-changes <session>"
-  local pin sess dir gdir base branch sstat tmp pf lines n=0 total=0 cut_total=false added removed path binary hidden cut size untracked
-  pin="$(read_secret_line)"; exec 0</dev/null
+  local sess dir gdir base branch sstat tmp pf lines n=0 total=0 cut_total=false added removed path binary hidden cut size untracked
+  read_secret_line >/dev/null; exec 0</dev/null
   chat_session "$1"; sess="$CHAT_SESS"
-  check_pin "$pin"
   dir="$(session_dir "$sess")"; gdir="$dir"
   cgit() { t 20 env GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat git --no-pager --literal-pathspecs -C "$gdir" \
     -c core.fsmonitor= -c core.hooksPath=/dev/null -c core.untrackedCache=false "$@" </dev/null 2>/dev/null; }
@@ -4795,32 +4826,43 @@ do_chat_changes() {
   api_ok_file "$tmp.out"
 }
 
+# dialog_open <screen>: a question has the keyboard, so a pasted message would be lost and its Enter could answer it.
+# Not when Claude's input box (a rule, then a line starting with ❯) is there: then the match is only text in the chat.
+# Not when the cursor is on a question's own "type something else" row: that row takes the text (the app's answerAsk).
+dialog_open() {
+  grep -qE "$WAIT_RE" <<<"$1" || return 1
+  ! grep -qE 'enter to submit|❯ [0-9]+\. Type something' <<<"$1" || return 1
+  ! awk '/^❯/ && prev ~ /^──────/ { box = 1 } { prev = $0 } END { exit !box }' <<<"$1"
+}
+
 # chat_paste <session> <message> [guard]: paste the message into the session's box (bracketed paste) and press Enter.
-# With guard (the queue), the pane is read again right before the paste and before every Enter: a permission dialog or a
-# busy session aborts it, so an Enter can never confirm a dialog that appeared in the gap.
+# The pane is read again right before the paste and before every Enter: an open question aborts it (with guard, the
+# queue: anything that looks like one, or a busy session), so an Enter can never confirm a dialog that appeared in the gap.
 chat_paste() {
   local sess="$1" msg="$2" guard="${3:-}" scr
   chat_guard() {   # 0 = safe to go on
-    [[ -n "$guard" ]] || return 0
     scr="$(chat_screen "$sess")"
+    [[ -n "$guard" ]] || { ! dialog_open "$scr"; return; }
     ! grep -qE "$WAIT_RE" <<<"$scr"
   }
   if [[ -n "$guard" ]]; then
     scr="$(chat_screen "$sess")"
     ! grep -qE "$WAIT_RE|esc to interrupt" <<<"$scr" || api_err internal "The session is busy or waiting for you."
+  else
+    chat_guard || api_err session_waiting "Claude is waiting for an answer. Answer the question first, then send your message."
   fi
   printf '%s' "$msg" | tmux load-buffer -b "clauderc-chat-$$" - || api_err internal "Couldn't hand the message to tmux."
   tmux paste-buffer -p -d -b "clauderc-chat-$$" -t "=$sess:" || api_err internal "Couldn't paste the message."
   # A long or multi-line paste is collapsed to "[Pasted text …]" and takes a moment to register: give it longer, and press Enter again if it is still sitting in the box.
   if [[ ${#msg} -gt 300 || "$msg" == *$'\n'* ]]; then sleep 1; else sleep 0.3; fi
-  chat_guard || api_err internal "The session started waiting for you."
+  chat_guard || api_err session_waiting "Claude just asked a question. Answer it first, then send your message."
   tmux send-keys -t "=$sess:" Enter
   if [[ ${#msg} -gt 300 || "$msg" == *$'\n'* ]]; then
     local i
     for i in 1 2 3 4 5; do   # a busy session can swallow the Enter more than once
       sleep 1
       tmux capture-pane -p -t "=$sess:" 2>/dev/null | tail -n 6 | grep -q '^❯ .*\[Pasted text' || break
-      chat_guard || api_err internal "The session started waiting for you."
+      chat_guard || api_err session_waiting "Claude just asked a question. Answer it first, then send your message."
       tmux send-keys -t "=$sess:" Enter
     done
   fi
@@ -4830,13 +4872,12 @@ chat_paste() {
 # goes in as a bracketed paste, then Enter).
 do_chat_send() {
   [[ $# -eq 1 ]] || bad_args "usage: chat-send <session>"
-  local pin sess msg
-  pin="$(read_secret_line)"
+  local sess msg
+  read_secret_line >/dev/null
   msg="$(head -c 20002; echo x)"   # the x keeps trailing newlines, so the size check below is exact
   exec 0</dev/null
   msg="${msg%x}"; msg="${msg%$'\n'}"   # one closing newline isn't part of the message
   chat_session "$1"; sess="$CHAT_SESS"
-  check_pin "$pin"
   (($(printf '%s' "$msg" | wc -c) <= 20000)) || api_err invalid_name "That message is too long (20,000 characters at most)."
   while [[ "$msg" == *$'\n' ]]; do msg="${msg%$'\n'}"; done
   [[ -n "${msg//[[:space:]]/}" ]] || bad_args "empty message"
@@ -4906,8 +4947,7 @@ do_queue_status() { [[ $# -eq 0 ]] || bad_args "queue-status takes no arguments"
 # queue-on: stdin = PIN. Switching the queue on lets the server type into starred chats unattended.
 do_queue_on() {
   [[ $# -eq 0 ]] || bad_args "queue-on takes no arguments"
-  local pin; pin="$(read_secret_line)"; exec 0</dev/null
-  check_pin "$pin"
+  read_secret_line >/dev/null; exec 0</dev/null
   queue_lock
   queue_conf_write "$(queue_conf | jq -c '.enabled = true')"
   queue_log_add - on
@@ -4927,11 +4967,10 @@ do_queue_off() {
 # queue-star <session> on|off: stdin = PIN for "on" only. Un-starring needs none.
 do_queue_star() {
   [[ $# -eq 2 && ( "$2" == on || "$2" == off ) ]] || bad_args "usage: queue-star <session> on|off"
-  local pin sess screen
+  local sess screen
   if [[ "$2" == on ]]; then
-    pin="$(read_secret_line)"; exec 0</dev/null
+    read_secret_line >/dev/null; exec 0</dev/null
     chat_session "$1"; sess="$CHAT_SESS"
-    check_pin "$pin"
     [[ ! "$sess" =~ $GENERAL_SESS_RE ]] || api_err invalid_name "General chats can't join the queue."
     screen="$(tmux capture-pane -p -J -t "=$sess:" 2>/dev/null)"
     ! grep -q 'bypass permissions on' <<<"$screen" || api_err unsafe_mode "This chat skips all permission prompts, so the queue won't run it."
@@ -5538,9 +5577,8 @@ do_inbox_dismiss() {
 # your skills and commands, the project's, and those of enabled plugins (as plugin:name).
 do_chat_commands() {
   [[ $# -eq 1 ]] || bad_args "usage: chat-commands <session>"
-  local pin sess dir; pin="$(read_secret_line)"; exec 0</dev/null
+  local sess dir; read_secret_line >/dev/null; exec 0</dev/null
   chat_session "$1"; sess="$CHAT_SESS"
-  check_pin "$pin"
   dir="$(tmux display-message -p -t "=$sess:" '#{pane_current_path}' 2>/dev/null || true)"
   local plug="$HOME/.claude/plugins/cache" enabled
   enabled="$(jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key' "$HOME/.claude/settings.json" 2>/dev/null || true)"
@@ -5600,9 +5638,8 @@ perm_dir() {
 # permissions-get <session>: stdin = PIN. Allow/ask/deny rules, default mode and extra folders from each scope's settings file.
 do_permissions_get() {
   [[ $# -eq 1 ]] || bad_args "usage: permissions-get <session>"
-  local pin sess sc out="{}" one; pin="$(read_secret_line)"; exec 0</dev/null
+  local sess sc out="{}" one; read_secret_line >/dev/null; exec 0</dev/null
   chat_session "$1"; sess="$CHAT_SESS"
-  check_pin "$pin"
   perm_dir "$sess"
   for sc in user project local; do
     perm_file "$sc" "$PERM_DIR"
@@ -5622,10 +5659,9 @@ do_permissions_get() {
 # op: add | remove | edit (rule -> new) | move (rule from list to new = another list) | mode. Other keys in the file are kept.
 do_permissions_set() {
   [[ $# -eq 1 ]] || bad_args "usage: permissions-set <session>"
-  local pin req sess scope op list rule new mode tmp
-  pin="$(read_secret_line)"; req="$(head -c 2000 | tr -d '\000')"; exec 0</dev/null
+  local req sess scope op list rule new mode tmp
+  read_secret_line >/dev/null; req="$(head -c 2000 | tr -d '\000')"; exec 0</dev/null
   chat_session "$1"; sess="$CHAT_SESS"
-  check_pin "$pin"
   jq -e 'type=="object"' >/dev/null 2>&1 <<<"$req" || api_err invalid_name "The request isn't valid."
   scope="$(jq -r '.scope // ""' <<<"$req")"; op="$(jq -r '.op // ""' <<<"$req")"; list="$(jq -r '.list // ""' <<<"$req")"
   rule="$(jq -r '.rule // ""' <<<"$req")"; new="$(jq -r '.new // ""' <<<"$req")"; mode="$(jq -r '.mode // ""' <<<"$req")"
@@ -5665,9 +5701,8 @@ do_permissions_set() {
 # chat-interrupt <session>: stdin = PIN. Stops what Claude is doing (Esc).
 do_chat_interrupt() {
   [[ $# -eq 1 ]] || bad_args "usage: chat-interrupt <session>"
-  local pin sess; pin="$(read_secret_line)"; exec 0</dev/null
+  local sess; read_secret_line >/dev/null; exec 0</dev/null
   chat_session "$1"; sess="$CHAT_SESS"
-  check_pin "$pin"
   tmux send-keys -t "=$sess:" Escape
   chat_log "$sess" interrupt
   api_ok '{"interrupted":true}'
@@ -5678,14 +5713,13 @@ do_chat_interrupt() {
 # that path.
 do_upload() {
   [[ $# -eq 1 ]] || bad_args "usage: upload <session>"
-  local pin name sess dir d tmp size
-  pin="$(read_secret_line)"; name="$(read_secret_line)"
+  local name sess dir d tmp size
+  read_secret_line >/dev/null; name="$(read_secret_line)"
   tmp="$(mktemp)"
   trap 'rc=$?; rm -f "$tmp"; (exit $rc); on_exit' EXIT
   head -c 21000000 | tr -d '[:space:]' | base64 -d >"$tmp" 2>/dev/null || { rm -f "$tmp"; api_err invalid_name "The file didn't come through."; }
   exec 0</dev/null
   chat_session "$1"; sess="$CHAT_SESS"
-  check_pin "$pin"
   # A plain file name: no folders, no leading dot or dash.
   name="$(basename -- "$name")"
   name="$(printf '%s' "$name" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^[.-]*//' | cut -c1-100)"
@@ -5708,10 +5742,9 @@ do_upload() {
 # in `data`.
 do_chat_file() {
   [[ $# -eq 1 ]] || bad_args "usage: chat-file <session>"
-  local pin path sess dir real size ok=false tf p
-  pin="$(read_secret_line)"; path="$(read_secret_line)"; exec 0</dev/null
+  local path sess dir real size ok=false tf p
+  read_secret_line >/dev/null; path="$(read_secret_line)"; exec 0</dev/null
   chat_session "$1"; sess="$CHAT_SESS"
-  check_pin "$pin"
   dir="$(session_dir "$sess")"
   [[ -d "$dir" ]] || api_err internal "Couldn't find the session's folder."
   [[ "$path" == /* ]] || path="$dir/$path"   # Claude sends relative paths: they mean the project folder, not this script's cwd

@@ -946,9 +946,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         team.detectNewAccount()
     }
 
-    /** What a server is for: stored on the phone only, no connection needed. */
-    fun setServerPurpose(id: String, text: String) = viewModelScope.launch { store.setPurpose(id, text) }
-
     /**
      * Purpose and Tailscale address, both phone-only. A changed address is part of the connection key, so the
      * next call opens a fresh connection that tries it; the old one is swept once idle.

@@ -113,7 +113,6 @@ object AttachQueue {
     fun retry(items: List<Attachment>, id: Long) = items.change(id) { if (it.state == AttachState.Failed) it.copy(state = AttachState.Queued, error = null) else null }
 
     fun active(items: List<Attachment>) = items.count { it.state == AttachState.Queued || it.state == AttachState.Uploading }
-    fun readyPaths(items: List<Attachment>) = items.filter { it.state == AttachState.Ready }.mapNotNull { it.path }
 
     /** Send needs text or a ready file, and nothing still uploading (failed ones don't hold it up: they just aren't sent). */
     fun canSend(text: String, items: List<Attachment>) =

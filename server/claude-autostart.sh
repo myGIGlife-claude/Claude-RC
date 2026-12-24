@@ -33,7 +33,7 @@ save() {
     return 0
   fi
   local tmp
-  tmp="$(mktemp)"
+  tmp="$(mktemp "$LIST.XXXXXX")"   # same filesystem, so the mv is atomic
   # (tmux turns tabs into "_", so fields are split on a marker instead)
   # General chats (chat-<id> started in .../<id>) are left out: they resume when opened, not at boot.
   # A third column, when Claude reports it (~/.claude/sessions/<pid>.json), is the session's own conversation:
@@ -60,6 +60,7 @@ save() {
     log "no Claude sessions found — keeping saved list of $(wc -l <"$LIST") session(s)"
     return 0
   fi
+  sync "$tmp"   # on disk before it replaces the good list: a hard reset must not leave an empty one
   mv "$tmp" "$LIST"
   log "saved $(wc -l <"$LIST") session(s)"
 }
@@ -70,6 +71,10 @@ restore() {
     log "no saved sessions"
     return 0
   fi
+
+  # Read now: a session started from the phone during the wait below saves a list with only itself in it.
+  local saved
+  saved="$(<"$LIST")"
 
   # Wait (up to ~2 min) for the internet so Remote Control can connect
   for _ in $(seq 1 24); do
@@ -99,7 +104,7 @@ restore() {
     tmux new-session -d -s "$sess" -c "$dir" "$cmd; exec bash"
     log "$sess: started in $dir${sid:+ (resumed $sid)}"
     sleep 2
-  done <"$LIST"
+  done <<<"$saved"
 }
 
 # ----------------------------------------------------------------------
@@ -202,7 +207,7 @@ uninstall() {
 
 status_list() {
   if [[ -s "$LIST" ]]; then
-    while IFS=$'\t' read -r sess dir; do
+    while IFS=$'\t' read -r sess dir _; do
       if tmux has-session -t "=$sess" 2>/dev/null; then
         printf "  %-30s %-10s %s\n" "$sess" "running" "$dir"
       else

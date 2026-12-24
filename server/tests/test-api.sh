@@ -150,6 +150,10 @@ api "tail demo-app2 --lines 5"
 check "tail ok" "$(jqt '.ok and .data.lines==5')"
 api "start demo-app2"
 check "start already running is ok" "$(jqt '.ok and .data.already_running==true')"
+mkdir -p "$HOME/projects/my-dotted"
+api "start my-dotted"
+check "start refuses a name another folder's session has" "$(jqt '.ok==false and .error.code=="invalid_name" and (.error.message|contains("my-dotted"))')"
+rmdir "$HOME/projects/my-dotted"
 api "stop my.dotted"
 check "stop" "$(jqt '.ok and .data.stopped==true and .data.session=="my-dotted"')"
 grep -q "^my-dotted	" "$LIST"; [[ $? -ne 0 ]]; check "stopped session dropped from autostart list" $?
@@ -284,6 +288,17 @@ echo "claude-autostart (reboot)"
 tmux kill-server 2>/dev/null; sleep 0.5
 "$HOME/.local/bin/claude-autostart" restore >/dev/null
 tmux has-session -t "=org-app" 2>/dev/null && tmux has-session -t "=demo-app2" 2>/dev/null; check "autostart restores phone-started sessions" $?
+cp "$LIST" "$WORK/list.good"
+tmux kill-server 2>/dev/null; sleep 0.5; tmux new-session -d -s plain "sleep 60"
+"$HOME/.local/bin/claude-autostart" save >/dev/null
+cmp -s "$LIST" "$WORK/list.good"; check "save with no Claude session keeps the last list" $?
+! compgen -G "$LIST.*" >/dev/null; check "...and leaves no temp file" $?
+# A session started from the phone during restore's wait for the network rewrites the list.
+mv "$HOME/.local/bin/curl" "$WORK/curl.stub"
+printf '#!/bin/sh\nprintf "other\\t/nonexistent\\n" >"%s"\n' "$LIST" >"$HOME/.local/bin/curl"; chmod +x "$HOME/.local/bin/curl"
+"$HOME/.local/bin/claude-autostart" restore >/dev/null
+mv "$WORK/curl.stub" "$HOME/.local/bin/curl"; cp "$WORK/list.good" "$LIST"
+tmux has-session -t "=org-app" 2>/dev/null && tmux has-session -t "=demo-app2" 2>/dev/null; check "restore uses the list from before the network wait" $?
 d="$(awk -F'\t' '$1 == "org-app" {print $2}' "$LIST")"; t="$HOME/.claude/projects/${d//[\/.]/-}"
 mkdir -p "$t" && touch "$t/11111111-2222-3333-4444-555555555555.jsonl"
 tmux kill-server 2>/dev/null; sleep 0.5
@@ -891,6 +906,16 @@ api "chat-history demo-app2" "482913"; check "mode read from the status line" "$
 api "keys demo-app2 BTab"; check "Shift+Tab is an allowed key" "$(jqt '.ok')"
 tmux send-keys -t "=demo-app2:" C-u; tmux send-keys -t "=demo-app2:" -l "❯ 1. Yes, enable auto mode"; sleep 0.3
 api "chat-history demo-app2" "482913"; check "a numbered menu on screen counts as a question" "$(jqt '.data.waiting==true')"
+api "chat-send demo-app2" $'0\nhello'; check "chat send refused while a question is open" "$(jqt '.ok==false and .error.code=="session_waiting"')"
+tmux send-keys -t "=demo-app2:" C-u; tmux send-keys -t "=demo-app2:" -l "enter to confirm · esc to cancel"; sleep 0.3
+api "chat-history demo-app2" "0"; check "the folder-trust footer (lower case) counts as a question" "$(jqt '.data.waiting==true')"
+printf '%s\n' ' ❯ 3. Type something else' ' enter to submit' >"$WORK/scr.free"
+printf '%s\n' 'say 1. or Enter to confirm' '────────────────────' '❯ 1. fix the bug' '────────────────────' >"$WORK/scr.box"
+printf '%s\n' '❯ earlier message' '────────────────────' ' Bash command' ' ❯ 1. Yes' '   2. No' >"$WORK/scr.perm"
+dopen() { bash -c 'eval "$(grep "^WAIT_RE=" "$1"; sed -n "/^dialog_open() {/,/^}/p" "$1")"; dialog_open "$(cat "$2")"' _ "$HOME/bin/claude-setup.sh" "$1"; }
+dopen "$WORK/scr.perm"; check "dialog_open: a permission question" $?
+! dopen "$WORK/scr.free"; check "dialog_open: not a question's own text row" $?
+! dopen "$WORK/scr.box"; check "dialog_open: not text in the chat or the input box" $?
 tmux send-keys -t "=demo-app2:" C-u; tmux send-keys -t "=demo-app2:" -l "clear"; tmux send-keys -t "=demo-app2:" Enter; sleep 0.3
 TF="$TD/99999999-0000-0000-0000-000000000000.jsonl"
 echo '{"type":"assistant","uuid":"q9","timestamp":"2026-09-29T10:02:00Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_ask","name":"AskUserQuestion","input":{"questions":[{"question":"Colour?","header":"Colour","multiSelect":false,"options":[{"label":"Red","description":"warm"},{"label":"Blue","description":"cool"}]}]}}]}}' >>"$TF"
