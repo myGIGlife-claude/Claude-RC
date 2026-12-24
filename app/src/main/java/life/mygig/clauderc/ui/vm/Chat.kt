@@ -432,6 +432,22 @@ class ChatController(
         tools.action("Sending $key…") { api.keys(session, key); _chat.value = api.chatHistory(session) }
     }
 
+    /**
+     * Pick option [toIndex] in Claude Code's on-screen menu by moving the cursor from the
+     * highlighted option [fromIndex] (the ❯), then Enter. Arrow-driven so it works for every menu,
+     * including pickers like /model that ignore number keys.
+     */
+    fun chatMenuPick(fromIndex: Int, toIndex: Int) {
+        val session = _chatSession.value ?: return
+        val steps = toIndex - fromIndex
+        val move = if (steps >= 0) "Down" else "Up"
+        tools.action("Sending your choice…") {
+            val keys = List(kotlin.math.abs(steps)) { move } + "Enter"
+            keys.chunked(5).forEach { api.keys(session, *it.toTypedArray()) }
+            _chat.value = api.chatHistory(session)
+        }
+    }
+
     /** Another server: session names repeat across servers, so nothing of the old one's chats may stay. */
     fun clearServerState() {
         _chatLog.value = null
