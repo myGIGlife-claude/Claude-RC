@@ -27,7 +27,10 @@ fun parsePromptMenu(screen: String): PromptMenu? {
         val m = OPTION_RE.matchEntire(line)
         if (m != null && m.groupValues[2].toInt() == opts.size + 1) {
             if (opts.isEmpty()) start = i
-            opts += PromptOption(m.groupValues[2], m.groupValues[3].trim(), selected = m.groupValues[1].isNotEmpty())
+            // Claude Code lays options out in columns (name, then a run of spaces, then a
+            // description). Keep just the name column so a button label stays short.
+            val label = m.groupValues[3].split(Regex(" {2,}")).first().trim()
+            opts += PromptOption(m.groupValues[2], label, selected = m.groupValues[1].isNotEmpty())
         } else if (opts.isNotEmpty()) {
             break // the numbered run ended
         }

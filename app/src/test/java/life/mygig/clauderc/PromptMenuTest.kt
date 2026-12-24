@@ -47,6 +47,30 @@ class PromptMenuTest {
         assertEquals("No, exit", m.options[1].label)
     }
 
+    @Test fun modelPickerIsArrowDrivenWithColumns() {
+        // Real /model capture: options are columned (name, spaces, description) and the current
+        // one is marked with ❯, not necessarily option 1.
+        val m = parsePromptMenu(
+            """
+            Select model
+            Your pick is the default for new sessions. For other models, use --model.
+
+                1.  Default (recommended)  Opus 5.6 · For complex work and everyday tasks
+              ❯ 2.  Opus 5.6 ✔             For complex work and everyday tasks
+                3.  Fable 5.2              For your toughest challenges
+                4.  Sonnet 5.6             Most efficient for simpler tasks
+                5.  Haiku 5.5              Fastest for quick answers
+                ▸   More models
+
+              ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel
+            """.trimIndent()
+        )!!
+        assertEquals(5, m.options.size)                       // "▸ More models" is not numbered
+        assertEquals("Default (recommended)", m.options[0].label) // description column dropped
+        assertEquals("Sonnet 5.6", m.options[3].label)
+        assertEquals(1, m.options.indexOfFirst { it.selected })   // ❯ is on option 2 (index 1)
+    }
+
     @Test fun plainOutputIsNotAMenu() {
         assertNull(parsePromptMenu("Working on it…\nRunning tests now."))
     }

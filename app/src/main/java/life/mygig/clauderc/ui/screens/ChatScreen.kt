@@ -450,10 +450,11 @@ private fun PromptCard(vm: MainViewModel, screen: String, enabled: Boolean) {
                 // A recognised menu (plan approval, permission, trust): real labeled buttons. The digit
                 // key both picks and confirms the option, same as the AskUserQuestion card does.
                 if (menu.question.isNotBlank()) Text(menu.question, fontWeight = FontWeight.Medium)
-                menu.options.forEach { o ->
-                    val label = "${o.key}. ${o.label}"
-                    if (o.selected) Button(onClick = { vm.chats.chatKey(o.key) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(label) }
-                    else OutlinedButton(onClick = { vm.chats.chatKey(o.key) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(label) }
+                val selectedIdx = menu.options.indexOfFirst { it.selected }.coerceAtLeast(0)
+                menu.options.forEachIndexed { i, o ->
+                    val onClick = { vm.chats.chatMenuPick(selectedIdx, i) }
+                    if (o.selected) Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(o.label) }
+                    else OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(o.label) }
                 }
                 TextButton(onClick = { vm.chats.chatKey("Escape") }, enabled = enabled) { Text("Cancel (Esc)") }
             } else {
