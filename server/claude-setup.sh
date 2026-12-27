@@ -3924,7 +3924,8 @@ do_drive_backup_status() {
   [[ $# -eq 0 ]] || bad_args "drive-backup-status takes no arguments"
   jq -e 'type == "object" and has("state")' "$DRIVE_STATUS" >/dev/null 2>&1 || api_ok '{"state":"idle"}'
   if [[ "$(jq -r .state "$DRIVE_STATUS")" == running ]] && ! drive_backup_busy; then
-    jq -c '.state = "failed" | .message = "The backup stopped unexpectedly." | .finished = (now | floor)' "$DRIVE_STATUS" >"$DRIVE_STATUS.new" &&
+    # Look again: a run that finished between the two reads has just written its own ending.
+    jq -c 'if .state == "running" then .state = "failed" | .message = "The backup stopped unexpectedly." | .finished = (now | floor) else . end' "$DRIVE_STATUS" >"$DRIVE_STATUS.new" &&
       mv -f "$DRIVE_STATUS.new" "$DRIVE_STATUS"
   fi
   api_ok "$(jq -c . "$DRIVE_STATUS")"
@@ -6810,7 +6811,9 @@ do_migrate_status() {
       export | transfer | restore | pack | apply)
         if ! migrate_job_alive; then
           rm -f "$MIGRATE_STATE"/restore-pass.*   # a dead restore leaves its passphrase file behind
-          jq -c '.phase = "failed" | .message = "Failed" | .error = "The job stopped unexpectedly" | .updated = (now | floor) | .pid = null' \
+          # Look again: a worker that finished between the two reads has just written its own ending.
+          jq -c 'if (.phase | IN("export", "transfer", "restore", "pack", "apply"))
+            then .phase = "failed" | .message = "Failed" | .error = "The job stopped unexpectedly" | .updated = (now | floor) | .pid = null else . end' \
             "$MIGRATE_STATUS" >"$MIGRATE_STATUS.new" && mv -f "$MIGRATE_STATUS.new" "$MIGRATE_STATUS"
         fi
         ;;

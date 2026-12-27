@@ -3075,6 +3075,10 @@ check "restore status while running" "$(jqt '.data.job=="restore" and .data.phas
 mig_wait '.data.phase=="done"'; check "restore reaches done" $?
 check "done: 100%" "$(jqt '.data.job=="restore" and .data.pct==100 and .data.error==""')"
 [[ ! -e "$HOME/backups/$INC" && -z "$(ls "$MST"/restore-pass.* "$MIG"/restore-pass.* 2>/dev/null)" ]]; check "success deletes the incoming file and the pass file" $?
+# The job ends right after migrate-status read its phase: this jq still answers the phase from before.
+printf '#!/bin/bash\n[[ "$1 $2" == "-r .phase" ]] && { echo restore; exit; }\nexec %q "$@"\n' "$(command -v jq)" >"$HOME/.local/bin/jq"; chmod +x "$HOME/.local/bin/jq"
+api "migrate-status"; rm -f "$HOME/.local/bin/jq"
+check "a job that finishes while its status is read stays done" "$(jqt '.data.phase=="done" and .data.error==""')"
 [[ -s "$MST/manifest.json" ]]; check "the manifest was written for migrate-verify" $?
 grep -q -- "import $HOME/backups/$INC --pass-file $MST/restore-pass\.[A-Za-z0-9]* --clone --manifest-out $MST/manifest.json" "$STUB_STATE/backup-argv"; check "import arguments: pass file (in the state folder, not the config folder), --clone, --manifest-out" $?
 grep -rq "RIGHT-PASS-PHRASE-1\|WRONG-PASS-PHRASE-9" "$STUB_STATE/backup-argv" "$APILOG"; [[ $? -ne 0 ]]; check "restore passphrases in no argv and not in the api log" $?
