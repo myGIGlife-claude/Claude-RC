@@ -17,9 +17,9 @@ set -uo pipefail
 # and tokens in Claude's settings env, 11 = custom API keys, 12 = Google Play,
 # 13 = Android signing keys, 14 = YouTube, 15 = mcp/plugins/disconnect and
 # session previews, 16 = in-app chat (PIN), 17 = chat uploads + chat log,
-# 18 = MCP sign-in, 19 = repo delete/rename/visibility, 20 = doctor-start, 21 = chat-file, 22 = chat mode, 23 = chat model, 24 = chat questions, 25 = team, 26 = cluster (accounts + usage), 27 = per-chat workers, 32 = cluster-config (per-chat parallel tasks, hand back to main near the 5 h limit), 30 = push (push-config/-register/-session/-test, sessions.push_done), 33 = skills-update, 34 = migrate (migrate-plan/-keygen/-authorize/-send/-passphrase/-status/-restore), 35 = migrate verify/user/signout/reboot (migrate-sudo-check/-create-user/-verify/-signout-old/-reboot), 36 = migrate-clone + a login key and apt tools in migrate-create-user, 37 = worker kinds (worker-add <name> [claude|codex|gemini], kind in worker-list/cluster; Gemini signs in with worker-set-key), 38 = set-secret-file, _FILE/_CREDENTIALS endings, 39 = hosts (host-list/-probe/-add/-test/-remove/-session/-attach), 40 = host-keygen, auth generated, 41 = host-harden, 42 = host-keyimport, 43 = Google Drive backup (drive-login-start/-poll, drive-status/-passphrase/-backup/-backup-status/-list/-delete/-schedule/-logout/-restore)., 44 = host-authorize, 45 = host-key-export, 46 = knowledge-status/-schedule/-refresh, 47 = General chat (general-list/-new/-open/-rename/-stop/-delete, sessions general/chat_id), 50 = grok worker kind, 51 = grok account sign-in (device code; worker-login-cancel), 52 = gemini account sign-in, fail-fast quota errors, 53 = starred-chat queue (queue-status/-on/-off/-star/-log, sessions.starred), 54 = worker-rename, 55 = inbox (inbox, inbox-dismiss), 56 = no chat PIN, 58 = copy between servers (copy-list/-keygen/-authorize/-probe/-send/-status/-apply/-cancel), 59 = activity view (tool details, todos, chat-changes), 60 = push categories + notify-once (push-categories/-category/-notify-once), 61 = chat-fork + session-worktree
+# 18 = MCP sign-in, 19 = repo delete/rename/visibility, 20 = doctor-start, 21 = chat-file, 22 = chat mode, 23 = chat model, 24 = chat questions, 25 = team, 26 = cluster (accounts + usage), 27 = per-chat workers, 32 = cluster-config (per-chat parallel tasks, hand back to main near the 5 h limit), 30 = push (push-config/-register/-session/-test, sessions.push_done), 33 = skills-update, 34 = migrate (migrate-plan/-keygen/-authorize/-send/-passphrase/-status/-restore), 35 = migrate verify/user/signout/reboot (migrate-sudo-check/-create-user/-verify/-signout-old/-reboot), 36 = migrate-clone + a login key and apt tools in migrate-create-user, 37 = worker kinds (worker-add <name> [claude|codex|gemini], kind in worker-list/cluster; Gemini signs in with worker-set-key), 38 = set-secret-file, _FILE/_CREDENTIALS endings, 39 = hosts (host-list/-probe/-add/-test/-remove/-session/-attach), 40 = host-keygen, auth generated, 41 = host-harden, 42 = host-keyimport, 43 = Google Drive backup (drive-login-start/-poll, drive-status/-passphrase/-backup/-backup-status/-list/-delete/-schedule/-logout/-restore)., 44 = host-authorize, 45 = host-key-export, 46 = knowledge-status/-schedule/-refresh, 47 = General chat (general-list/-new/-open/-rename/-stop/-delete, sessions general/chat_id), 50 = grok worker kind, 51 = grok account sign-in (device code; worker-login-cancel), 52 = gemini account sign-in, fail-fast quota errors, 53 = starred-chat queue (queue-status/-on/-off/-star/-log, sessions.starred), 54 = worker-rename, 55 = inbox (inbox, inbox-dismiss), 56 = no chat PIN, 58 = copy between servers (copy-list/-keygen/-authorize/-probe/-send/-status/-apply/-cancel), 59 = activity view (tool details, todos, chat-changes), 60 = push categories + notify-once (push-categories/-category/-notify-once), 61 = chat-fork + session-worktree, 62 = project files + chat search (files-list/-read/-write/-search, chats-search)
 # Bump when the app starts needing a new server feature.
-SCRIPT_API=61
+SCRIPT_API=62
 CLAUDERC_REPO="${CLAUDERC_REPO:-myGIGlife-claude/Claude-RC}"
 CLAUDERC_RAW="${CLAUDERC_RAW:-https://raw.githubusercontent.com}"
 CLAUDERC_API="${CLAUDERC_API:-https://api.github.com}"
@@ -4780,6 +4780,7 @@ do_chat_watch() {
 # Caps: 30 files, 20 KB patch per file, 200 KB in all (over = stat only + cut). Secret-looking paths: stat only.
 # git never runs repo-configured commands (fsmonitor, hooks, external diff, textconv) and never writes (no index refresh).
 CHANGES_HIDDEN_RE='(^|/)\.env|\.pem$|\.key$|id_[rd]sa|credentials|secret'
+secret_path() { local LC_ALL=C; [[ "$1" =~ $CHANGES_HIDDEN_RE ]]; }   # the one rule for secret-looking paths (Files uses it too)
 do_chat_changes() {
   [[ $# -eq 1 ]] || bad_args "usage: chat-changes <session>"
   local sess dir gdir base branch sstat tmp pf lines n=0 total=0 cut_total=false added removed path binary hidden cut size untracked
@@ -4806,7 +4807,7 @@ do_chat_changes() {
     n=$((n + 1)); binary=false; hidden=false; cut=false
     [[ "$added" == - ]] && binary=true
     [[ "$added" =~ ^[0-9]+$ && "$removed" =~ ^[0-9]+$ ]] || { added=0; removed=0; }
-    [[ "$path" =~ $CHANGES_HIDDEN_RE ]] && hidden=true
+    secret_path "$path" && hidden=true
     : >"$pf"
     if ! $binary && ! $hidden; then
       cgit "${dopts[@]}" -- "$path" | head -c 20481 >"$pf"
@@ -5571,6 +5572,289 @@ do_inbox_dismiss() {
     (umask 077; printf '%s\t%s\t%s\n' "$1" "$2" "$INOW" >>"$INBOX_DIR/dismissed") || api_err internal "Couldn't save the dismissal."
   exec 4>&-
   api_ok "$(inbox_build "$(inbox_cache)" false | jq -c '{count}')"
+}
+
+# ---------------- Project files and chat search (SCRIPT_API 62, docs/tools-design.md) ----------------
+# files-list/-read/-write/-search <project> and chats-search read ONE JSON line on stdin. Requested paths, search words
+# and file text stay out of argv, the environment and the logs (only the rename that ends a save names its file).
+# Path safety: the project folder is entered with `cd -P`; a file is opened first and then judged by where the kernel
+# says the open file really is (/proc/self/fd), so no link, in any part of the path, leads out of the project.
+# Text goes to jq as base64: `jq -Rs` breaks a character that sits on a 64 KB boundary.
+FILES_MAX_TEXT=524288
+FILES_SNIP='def snip($i): (if $i > 60 then "…" + .[$i - 60:] else . end) as $s | $s[0:220] + (if ($s | length) > 220 then "…" else "" end);'
+FILES_UNB64='def unb64: if . == "" then "" else @base64d end;'
+
+# files_input <max bytes>: the JSON line into $FILES_TMP/in. The folder and an unfinished save go when the script ends.
+files_input() {
+  FILES_SAVE=""
+  FILES_TMP="$(mktemp -d)" || api_err internal "Couldn't create a temporary folder."
+  trap 'rc=$?; rm -rf -- "$FILES_TMP"; [[ -z "$FILES_SAVE" ]] || rm -f -- "$FILES_SAVE"; (exit $rc); on_exit' EXIT
+  t 60 head -n 1 | head -c "$1" >"$FILES_TMP/in"
+  exec 0</dev/null
+  jq -es 'length == 1 and (.[0] | type == "object")' "$FILES_TMP/in" >/dev/null 2>&1 || bad_args "Send one JSON object on stdin."
+}
+
+# files_get <key>: that string of the input into the variable of the same name (fails when missing or with a NUL).
+files_get() {
+  IFS= read -r -d '' "$1" < <(jq -j --arg k "$1" '.[$k] | strings | select(any(explode[]; . == 0) | not) | . + "\u0000"' "$FILES_TMP/in")
+}
+
+# files_query <min length>: checks `q` (one line, up to 200 characters).
+files_query() {
+  jq -e --argjson n "$1" '.q | type == "string" and length >= $n and length <= 200 and (any(explode[]; . < 32 or . == 127) | not)' \
+    "$FILES_TMP/in" >/dev/null 2>&1 || bad_args "Search for $1 to 200 characters on one line."
+}
+
+# files_root <project>: enter the project folder; its real path in FILES_ROOT.
+files_root() {
+  valid_project "$1" && [[ "$1" != .git ]] || api_err invalid_name "Invalid project name."
+  [[ -d "$PROJECTS_DIR/$1" ]] || api_err invalid_name "No project named '$1'."
+  [[ ! -L "$PROJECTS_DIR/$1" ]] && cd -P -- "$PROJECTS_DIR/$1" 2>/dev/null || api_err forbidden "That project folder can't be opened."
+  FILES_ROOT="$PWD"
+}
+
+# A relative path without "..", ".", empty parts or .git.
+files_rel_ok() {
+  [[ -n "$1" && ${#1} -le 4096 ]] || return 1
+  case "/$1/" in */../* | */./* | *//* | */.git/*) return 1 ;; esac
+}
+
+# files_inside <real path>: it is in the project and not in .git; its path from there in FILES_REL.
+files_inside() {
+  [[ "$1" == "$FILES_ROOT"/* ]] || return 1
+  FILES_REL="${1#"$FILES_ROOT"/}"
+  files_rel_ok "$FILES_REL"
+}
+
+# files_open <path>: a readable, regular, not secret file of the project, open as FILES_SRC (each `<"$FILES_SRC"` starts at 0).
+files_open() {
+  local real="" fd=""
+  files_rel_ok "$1" || api_err forbidden "That path isn't allowed."
+  ! secret_path "$1" || api_err forbidden "That file may hold secrets, so it isn't shown."
+  [[ -e "./$1" ]] || api_err invalid_name "That file isn't on the server any more."
+  [[ -f "./$1" ]] || api_err invalid_name "That isn't a regular file."   # before opening: a FIFO would block
+  { exec {fd}<"./$1"; } 2>/dev/null || api_err forbidden "That file can't be read."
+  IFS= read -r -d '' real < <(readlink -z /proc/self/fd/0 <&"$fd")
+  files_inside "$real" || api_err forbidden "That file isn't in this project."
+  ! secret_path "$FILES_REL" || api_err forbidden "That file may hold secrets, so it isn't shown."
+  FILES_SRC="/proc/self/fd/$fd"
+}
+
+# files_text <file> <out>: the file as a JSON string; fails unless it comes back byte for byte (binary: a NUL or not UTF-8).
+files_text() {
+  tr -d '\000' <"$1" | cmp -s - "$1" || return 1
+  base64 -w0 <"$1" | jq -Rs "$FILES_UNB64 unb64" >"$2" 2>/dev/null && jq -j . "$2" | cmp -s - "$1"
+}
+
+files_sha() { sha256sum | cut -d' ' -f1; }
+
+# files-list <project>: {"path"} ("" = the project folder) -> {path, entries:[{name,dir,size,mtime,secret}], cut}.
+# A link that leaves the project is only a name: no size, not a folder, nothing about its target.
+do_files_list() {
+  [[ $# -eq 1 ]] || bad_args "usage: files-list <project>"
+  local path="" at="" type size mtime name dir secret real n=0 cut=false
+  files_input 65536; files_root "$1"
+  files_get path || bad_args "files-list needs a path."
+  if [[ -n "$path" ]]; then
+    files_rel_ok "$path" || api_err forbidden "That path isn't allowed."
+    [[ -d "./$path" ]] || api_err invalid_name "That folder isn't on the server any more."
+    cd -P -- "./$path" 2>/dev/null || api_err forbidden "That folder can't be opened."
+    files_inside "$PWD" || api_err forbidden "That folder isn't in this project."
+    at="$FILES_REL/"
+  fi
+  [[ -r . ]] || api_err forbidden "That folder can't be read."
+  : >"$FILES_TMP/rows"
+  # "/" can't be in a name, so it separates the fields; the first one puts folders (and links to one) first.
+  while IFS=/ read -r -d '' _ type size mtime name; do
+    if ((++n > 1000)); then cut=true; break; fi
+    dir=false secret=false
+    if secret_path "$at$name" || secret_path "$path/$name"; then secret=true; fi
+    case "$type" in
+      d) dir=true size=0 ;;
+      f) ;;
+      l)
+        size=0 real=""
+        IFS= read -r -d '' real < <(realpath -ez -- "./$name" 2>/dev/null)
+        if files_inside "$real"; then
+          if [[ -d "$real" ]]; then dir=true
+          elif [[ -f "$real" ]]; then read -r size mtime < <(stat -L -c '%s %Y' -- "./$name" 2>/dev/null); fi
+          if secret_path "$FILES_REL"; then secret=true; fi
+        fi ;;
+      *) size=0 ;;
+    esac
+    printf '%s\0' "$name" "$dir" "${size:-0}" "${mtime%%.*}" "$secret" >>"$FILES_TMP/rows"
+  done < <(t 15 find . -mindepth 1 -maxdepth 1 ! -name .git \( -xtype d -printf 0 -o -printf 1 \) -printf '/%y/%s/%T@/%f\0' 2>/dev/null |
+    LC_ALL=C sort -z -t/ -k1,1 -k5 | head -z -n 1001)
+  base64 -w0 <"$FILES_TMP/rows" | jq -Rsc --slurpfile in "$FILES_TMP/in" --argjson cut "$cut" "$FILES_UNB64"'
+    unb64 | split("\u0000") | [range(0; length - 1; 5) as $i | .[$i:$i + 5]
+      | {name:.[0], dir:(.[1] == "true"), size:(.[2] | tonumber), mtime:(.[3] | tonumber? // 0), secret:(.[4] == "true")}]
+    | {path:$in[0].path, entries:sort_by((.dir | not), .name), cut:$cut}' >"$FILES_TMP/out"
+  api_ok_file "$FILES_TMP/out"
+}
+
+# files-read <project>: {"path"} -> {path, size, sha, text, binary, cut}. Text up to 512 KB (cut = the file goes on).
+do_files_read() {
+  [[ $# -eq 1 ]] || bad_args "usage: files-read <project>"
+  local path="" raw size sha n cut=false binary=true
+  files_input 65536; files_root "$1"
+  files_get path || bad_args "files-read needs a path."
+  files_open "$path"
+  raw="$FILES_TMP/raw"
+  head -c $((FILES_MAX_TEXT + 1)) <"$FILES_SRC" >"$raw"
+  size="$(stat -c %s "$raw")"
+  if ((size > FILES_MAX_TEXT)); then
+    cut=true
+    size="$(stat -c %s - <"$FILES_SRC")"
+    sha="$(t 20 sha256sum <"$FILES_SRC" | cut -d' ' -f1)"   # empty for a file too big to hash in 20 s (it can't be saved anyway)
+    for n in 0 1 2 3; do   # the cut may fall inside a character
+      truncate -s $((FILES_MAX_TEXT - n)) "$raw"
+      if files_text "$raw" "$FILES_TMP/text"; then binary=false; break; fi
+    done
+  else
+    sha="$(files_sha <"$raw")"
+    if files_text "$raw" "$FILES_TMP/text"; then binary=false; fi
+  fi
+  if $binary; then echo '""' >"$FILES_TMP/text"; fi
+  jq -nc --slurpfile in "$FILES_TMP/in" --slurpfile tx "$FILES_TMP/text" --argjson size "$size" --arg sha "$sha" --argjson b "$binary" --argjson c "$cut" \
+    '{path:$in[0].path, size:$size, sha:$sha, text:$tx[0], binary:$b, cut:$c}' >"$FILES_TMP/out"
+  api_ok_file "$FILES_TMP/out"
+}
+
+# files-write <project>: {"path", "sha", "text"} -> {path, size, sha}. Only an existing text file whose content still has
+# that sha (else `changed`), never through a link: a temp file next to it, then a rename.
+do_files_write() {
+  [[ $# -eq 1 ]] || bad_args "usage: files-write <project>"
+  local path="" sha="" new old size base lk=""
+  files_input 4000000; files_root "$1"   # 512 KB of text can be six times that as JSON
+  new="$FILES_TMP/new" old="$FILES_TMP/old"
+  files_get path && files_get sha && [[ "$sha" =~ ^[0-9a-f]{64}$ ]] && jq -e '.text | type == "string"' "$FILES_TMP/in" >/dev/null ||
+    bad_args "files-write needs a path, a sha and a text."
+  jq -j .text "$FILES_TMP/in" >"$new" || api_err internal "Couldn't store the text."
+  size="$(stat -c %s "$new")"
+  ((size <= FILES_MAX_TEXT)) || api_err invalid_name "That text is bigger than 512 KB."
+  files_text "$new" "$FILES_TMP/text" || bad_args "Only plain text can be saved."
+  files_open "$path"
+  [[ "$FILES_REL" == "$path" ]] || api_err forbidden "Files behind a link can't be saved."
+  [[ -w "$FILES_SRC" ]] || api_err forbidden "That file is read-only."
+  head -c $((FILES_MAX_TEXT + 1)) <"$FILES_SRC" >"$old"
+  (($(stat -c %s "$old") <= FILES_MAX_TEXT)) || api_err invalid_name "Files bigger than 512 KB can't be saved."
+  [[ "$(files_sha <"$old")" == "$sha" ]] || api_err changed "That file changed on the server. Open it again."
+  files_text "$old" "$FILES_TMP/text" || api_err invalid_name "Only text files can be saved."
+  # Stay in the file's own folder from here on, so swapping a parent folder for a link changes nothing.
+  if [[ "$path" == */* ]]; then cd -P -- "./${path%/*}" 2>/dev/null || api_err changed "That folder changed on the server."; fi
+  base="${path##*/}"
+  [[ "$PWD/$base" == "$FILES_ROOT/$path" ]] || api_err forbidden "Files behind a link can't be saved."
+  exec {lk}>>"$API_STATE_DIR/files.lock"
+  flock -w 20 "$lk" || api_err busy "Another save is still running. Try again in a moment."
+  FILES_SAVE="$(mktemp ./.clauderc-save.XXXXXX 2>/dev/null)" || api_err forbidden "The server can't write in that folder."
+  cat "$new" >"$FILES_SAVE" && chmod --reference="$FILES_SRC" "$FILES_SAVE" || api_err internal "Couldn't save the file."
+  # Last look, right before the rename: Claude may have edited it meanwhile.
+  [[ -f "./$base" && ! -L "./$base" && "$(files_sha <"./$base")" == "$sha" ]] || api_err changed "That file changed on the server. Open it again."
+  mv -fT -- "$FILES_SAVE" "./$base" || api_err internal "Couldn't save the file."
+  FILES_SAVE=""
+  jq -nc --slurpfile in "$FILES_TMP/in" --argjson size "$size" --arg sha "$(files_sha <"$new")" '{path:$in[0].path, size:$size, sha:$sha}' >"$FILES_TMP/out"
+  api_ok_file "$FILES_TMP/out"
+}
+
+# files-search <project>: {"q", "kind":"name"|"text"} -> {hits:[{path, line, text}], cut}; name hits have line 0 and no
+# text. At most 200 hits and 15 s (cut = there may be more). Links, .git, build output, secret and binary files are skipped.
+do_files_search() {
+  [[ $# -eq 1 ]] || bad_args "usage: files-search <project>"
+  local q="" kind="" p line n=0 cut=false left end=$((SECONDS + 15)) list
+  local -a rc
+  files_input 65536; files_root "$1"
+  files_query 1; files_get q
+  files_get kind && [[ "$kind" == name || "$kind" == text ]] || bad_args "kind is name or text."
+  list="$FILES_TMP/list"; : >"$FILES_TMP/rows"
+  t 15 find . -type d \( -name .git -o -name node_modules -o -name build -o -name dist -o -name out -o -name target -o -name .gradle \
+    -o -name .next -o -name .cache -o -name __pycache__ \) -prune -o -type f ! -name .git -print0 2>/dev/null |
+    LC_ALL=C grep -zvE -- "$CHANGES_HIDDEN_RE" | LC_ALL=C sort -z >"$list"
+  rc=("${PIPESTATUS[@]}")
+  if ((rc[0] >= 124)); then cut=true; fi   # out of time
+  if [[ "$kind" == name ]]; then
+    while IFS= read -r -d '' p; do
+      if ((SECONDS >= end)); then cut=true; break; fi
+      [[ "${p##*/}" == *"$q"* ]] || continue
+      if ((++n > 200)); then cut=true; break; fi
+      printf '%s\0' "${p#./}" 0 "" >>"$FILES_TMP/rows"
+    done <"$list"
+  else
+    printf '%s\n' "$q" >"$FILES_TMP/q"
+    left=$((end - SECONDS)); ((left > 0)) || left=1
+    LC_ALL=C t "$left" xargs -0 -r grep -FnHZI -D skip -m 201 -f "$FILES_TMP/q" -- <"$list" 2>/dev/null |
+      LC_ALL=C cut -b1-5000 | head -n 1000 >"$FILES_TMP/found"
+    rc=("${PIPESTATUS[@]}")
+    if ((rc[0] == 124 || rc[0] == 137 || $(wc -l <"$FILES_TMP/found") >= 1000)); then cut=true; fi
+    # Each hit is "path NUL line:text"; a path may hold newlines, the text can't.
+    while IFS= read -r -d '' p && IFS= read -r line; do
+      if ((++n > 200)); then cut=true; break; fi
+      printf '%s\0' "${p#./}" "${line%%:*}" "${line#*:}" >>"$FILES_TMP/rows"
+    done <"$FILES_TMP/found"
+  fi
+  base64 -w0 <"$FILES_TMP/rows" | jq -Rsc --slurpfile in "$FILES_TMP/in" --argjson cut "$cut" "$FILES_UNB64 $FILES_SNIP"'
+    $in[0].q as $q | unb64 | split("\u0000") | [range(0; length - 1; 3) as $i | .[$i:$i + 3]
+      | {path:.[0], line:(.[1] | tonumber? // 0), text:(.[2] | sub("\\s+$"; "") | sub("^\\s+"; "")
+          | snip(split($q) | if length > 1 then .[0] | length else 0 end))}] | {hits:., cut:$cut}' >"$FILES_TMP/out"
+  api_ok_file "$FILES_TMP/out"
+}
+
+# chats-search: {"q"} -> {hits:[{session, general, title, role, ts, snippet}], cut}, newest first: at most 50, 3 per
+# conversation, 20 s. Only what chat-history can open: the live conversation of each running code session, and General
+# chats (general = the id; session "" while stopped). Only your messages and Claude's replies, never tools' input or
+# output; also left out: subagent prompts, injected notes and the summary after a compaction (they can quote either).
+do_chats_search() {
+  [[ $# -eq 0 ]] || bad_args "chats-search reads the search on stdin"
+  local end=$((SECONDS + 20)) cut=false line name id d f left running title
+  local -a panes rc
+  local -A seen=()
+  files_input 65536; files_query 2
+  : >"$FILES_TMP/chats"; : >"$FILES_TMP/hits"
+  jq -r '.q | tojson | .[1:-1]' "$FILES_TMP/in" >"$FILES_TMP/q"   # as it is written inside a transcript line
+  mapfile -t panes < <(claude_panes)
+  running=" "
+  for line in "${panes[@]}"; do
+    name="${line%%@@*}"; running+="$name "
+    valid_project "$name" && ! general_dir_of "$name" >/dev/null || continue
+    f="$(chat_transcript "$name")"
+    [[ -z "$f" ]] || printf '%s\x1f%s\x1f\x1f%s\n' "$(stat -c %Y -- "$f")" "$name" "$f" >>"$FILES_TMP/chats"
+  done
+  for d in "$CHAT_DIR"/*/; do
+    d="${d%/}"; id="${d##*/}"
+    [[ "$id" =~ $GENERAL_ID_RE && ! -L "$d" ]] || continue
+    if ((SECONDS >= end)); then cut=true; break; fi
+    f="$(general_transcript "$d")"; [[ -n "$f" ]] || continue
+    name=""
+    if [[ "$running" == *" chat-$id "* ]] && general_dir_of "chat-$id" >/dev/null; then name="chat-$id"; fi
+    printf '%s\x1f%s\x1f%s\x1f%s\n' "$(stat -c %Y -- "$f")" "$name" "$id" "$f" >>"$FILES_TMP/chats"
+  done
+  while IFS=$'\x1f' read -r _ name id f; do
+    [[ -z "${seen[$f]:-}" ]] || continue   # two sessions in one folder can share a conversation
+    seen[$f]=1
+    left=$((end - SECONDS))
+    if ((left <= 0)); then cut=true; break; fi
+    # grep picks the few lines worth parsing; jq then looks at the message text only.
+    LC_ALL=C.UTF-8 t "$left" grep -aiF -f "$FILES_TMP/q" -- "$f" 2>/dev/null </dev/null | t "$left" jq -Rc --slurpfile in "$FILES_TMP/in" "$FILES_SNIP"'
+      ($in[0].q | gsub("(?<c>[\\\\^$.|?*+()\\[\\]{}])"; "\\\(.c)")) as $re
+      | fromjson? | objects | select((.isMeta or .isSidechain or .isCompactSummary) | not) | . as $l
+      | (if .type == "assistant" then "assistant" else "user" end) as $role
+      | (if .type == "user" or .type == "assistant" then (.message.content? | if type == "array" then .[] | objects | select(.type == "text") | .text else . end)
+         elif .type == "attachment" and .attachment.type? == "queued_command" then .attachment.prompt
+         else empty end)
+      | strings | select($role == "assistant" or (startswith("<") | not))
+      | ([match($re; "i").offset][0] // empty) as $i
+      | {role:$role, ts:($l.timestamp // "" | tostring), snippet:(snip($i) | gsub("\\s+"; " "))}' >"$FILES_TMP/found" 2>/dev/null
+    rc=("${PIPESTATUS[@]}")
+    if ((rc[0] >= 124 || rc[1] >= 124)); then cut=true; fi
+    [[ -s "$FILES_TMP/found" ]] || continue
+    title="$name"
+    if [[ -n "$id" ]]; then title="$(general_title "$CHAT_DIR/$id" "$f")"; fi
+    printf '%s' "$title" >"$FILES_TMP/title"
+    jq -sc --arg s "$name" --arg g "$id" --rawfile ti "$FILES_TMP/title" '{cut:(length > 3), hits:(sort_by(.ts) | .[-3:]
+      | map({session:$s, general:(if $g == "" then null else $g end), title:$ti} + .))}' "$FILES_TMP/found" >>"$FILES_TMP/hits"
+  done < <(sort -rn "$FILES_TMP/chats")
+  jq -sc --argjson cut "$cut" '[.[].hits[]] as $h | {hits:($h | sort_by(.ts) | reverse | .[0:50]), cut:($cut or any(.[]; .cut) or ($h | length) > 50)}' \
+    "$FILES_TMP/hits" >"$FILES_TMP/out"
+  api_ok_file "$FILES_TMP/out"
 }
 
 # chat-commands <session>: stdin = PIN. The slash commands Claude can run there beyond the built-ins:
@@ -7329,6 +7613,7 @@ api_main() {
   shift || true
   case "$cmd" in
     login-claude-code | login-github | login-aws-keys | login-gitlab | login-docker | run | claude-cmd | login-token | install-cli | set-secret | set-secret-file | login-keystore | login-apple | youtube-login-start | \
+      files-list | files-read | files-write | files-search | chats-search | \
       chat-pin-set | queue-on | queue-star | chat-open | chat-history | chat-watch | chat-changes | general-rename | chat-send | chat-interrupt | chat-commands | permissions-get | permissions-set | chat-file | upload | mcp-auth-start | mcp-auth-finish | push-setup | worker-add | worker-set | worker-set-key | worker-login-code | cluster-assign | \
       migrate-authorize | migrate-send | migrate-restore | migrate-sudo-check | migrate-create-user | migrate-reboot | copy-list | copy-authorize | copy-probe | copy-send | copy-apply | host-probe | host-add | host-keyimport | host-authorize | host-harden | drive-passphrase) ;;  # these read stdin
     *) exec 0</dev/null ;;
@@ -7353,6 +7638,11 @@ api_main() {
     queue-log)           do_queue_log "$@" ;;
     inbox)               do_inbox "$@" ;;
     inbox-dismiss)       do_inbox_dismiss "$@" ;;
+    files-list)          do_files_list "$@" ;;
+    files-read)          do_files_read "$@" ;;
+    files-write)         do_files_write "$@" ;;
+    files-search)        do_files_search "$@" ;;
+    chats-search)        do_chats_search "$@" ;;
     sessions)            [[ $# -eq 0 ]] || bad_args "sessions takes no arguments"; do_sessions ;;
     general-list)        do_general_list "$@" ;;
     general-new)         do_general_new "$@" ;;
