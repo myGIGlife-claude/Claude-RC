@@ -5960,7 +5960,7 @@ do_files_write() {
 do_files_search() {
   [[ $# -eq 1 ]] || bad_args "usage: files-search <project>"
   local q="" kind="" p line n=0 cut=false left end=$((SECONDS + 15)) list
-  local -a rc
+  local -a codes
   files_input 65536; files_root "$1"
   files_query 1; files_get q
   files_get kind && [[ "$kind" == name || "$kind" == text ]] || bad_args "kind is name or text."
@@ -5968,8 +5968,8 @@ do_files_search() {
   t 15 find . -type d \( -name .git -o -name node_modules -o -name build -o -name dist -o -name out -o -name target -o -name .gradle \
     -o -name .next -o -name .cache -o -name __pycache__ \) -prune -o -type f ! -name .git -print0 2>/dev/null |
     LC_ALL=C grep -zvE -- "$CHANGES_HIDDEN_RE" | LC_ALL=C sort -z >"$list"
-  rc=("${PIPESTATUS[@]}")
-  if ((rc[0] >= 124)); then cut=true; fi   # out of time
+  codes=("${PIPESTATUS[@]}")
+  if ((codes[0] >= 124)); then cut=true; fi   # out of time
   if [[ "$kind" == name ]]; then
     while IFS= read -r -d '' p; do
       if ((SECONDS >= end)); then cut=true; break; fi
@@ -5982,8 +5982,8 @@ do_files_search() {
     left=$((end - SECONDS)); ((left > 0)) || left=1
     LC_ALL=C t "$left" xargs -0 -r grep -FnHZI -D skip -m 201 -f "$FILES_TMP/q" -- <"$list" 2>/dev/null |
       LC_ALL=C cut -b1-5000 | head -n 1000 >"$FILES_TMP/found"
-    rc=("${PIPESTATUS[@]}")
-    if ((rc[0] == 124 || rc[0] == 137 || $(wc -l <"$FILES_TMP/found") >= 1000)); then cut=true; fi
+    codes=("${PIPESTATUS[@]}")
+    if ((codes[0] == 124 || codes[0] == 137 || $(wc -l <"$FILES_TMP/found") >= 1000)); then cut=true; fi
     # Each hit is "path NUL line:text"; a path may hold newlines, the text can't.
     while IFS= read -r -d '' p && IFS= read -r line; do
       if ((++n > 200)); then cut=true; break; fi
@@ -6004,8 +6004,8 @@ do_files_search() {
 do_chats_search() {
   [[ $# -eq 0 ]] || bad_args "chats-search reads the search on stdin"
   local end=$((SECONDS + 20)) cut=false line name id d f left running title
-  local -a panes rc
-  local -A seen=()
+  local -a panes codes
+  local -A read_files=()
   files_input 65536; files_query 2
   : >"$FILES_TMP/chats"; : >"$FILES_TMP/hits"
   jq -r '.q | tojson | .[1:-1]' "$FILES_TMP/in" >"$FILES_TMP/q"   # as it is written inside a transcript line
@@ -6027,8 +6027,8 @@ do_chats_search() {
     printf '%s\x1f%s\x1f%s\x1f%s\n' "$(stat -c %Y -- "$f")" "$name" "$id" "$f" >>"$FILES_TMP/chats"
   done
   while IFS=$'\x1f' read -r _ name id f; do
-    [[ -z "${seen[$f]:-}" ]] || continue   # two sessions in one folder can share a conversation
-    seen[$f]=1
+    [[ -z "${read_files[$f]:-}" ]] || continue   # two sessions in one folder can share a conversation
+    read_files[$f]=1
     left=$((end - SECONDS))
     if ((left <= 0)); then cut=true; break; fi
     # grep picks the few lines worth parsing; jq then looks at the message text only.
@@ -6042,8 +6042,8 @@ do_chats_search() {
       | strings | select($role == "assistant" or (startswith("<") | not))
       | ([match($re; "i").offset][0] // empty) as $i
       | {role:$role, ts:($l.timestamp // "" | tostring), snippet:(snip($i) | gsub("\\s+"; " "))}' >"$FILES_TMP/found" 2>/dev/null
-    rc=("${PIPESTATUS[@]}")
-    if ((rc[0] >= 124 || rc[1] >= 124)); then cut=true; fi
+    codes=("${PIPESTATUS[@]}")
+    if ((codes[0] >= 124 || codes[1] >= 124)); then cut=true; fi
     [[ -s "$FILES_TMP/found" ]] || continue
     title="$name"
     if [[ -n "$id" ]]; then title="$(general_title "$CHAT_DIR/$id" "$f")"; fi
