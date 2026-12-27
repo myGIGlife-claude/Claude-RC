@@ -17,9 +17,9 @@ set -uo pipefail
 # and tokens in Claude's settings env, 11 = custom API keys, 12 = Google Play,
 # 13 = Android signing keys, 14 = YouTube, 15 = mcp/plugins/disconnect and
 # session previews, 16 = in-app chat (PIN), 17 = chat uploads + chat log,
-# 18 = MCP sign-in, 19 = repo delete/rename/visibility, 20 = doctor-start, 21 = chat-file, 22 = chat mode, 23 = chat model, 24 = chat questions, 25 = team, 26 = cluster (accounts + usage), 27 = per-chat workers, 32 = cluster-config (per-chat parallel tasks, hand back to main near the 5 h limit), 30 = push (push-config/-register/-session/-test, sessions.push_done), 33 = skills-update, 34 = migrate (migrate-plan/-keygen/-authorize/-send/-passphrase/-status/-restore), 35 = migrate verify/user/signout/reboot (migrate-sudo-check/-create-user/-verify/-signout-old/-reboot), 36 = migrate-clone + a login key and apt tools in migrate-create-user, 37 = worker kinds (worker-add <name> [claude|codex|gemini], kind in worker-list/cluster; Gemini signs in with worker-set-key), 38 = set-secret-file, _FILE/_CREDENTIALS endings, 39 = hosts (host-list/-probe/-add/-test/-remove/-session/-attach), 40 = host-keygen, auth generated, 41 = host-harden, 42 = host-keyimport, 43 = Google Drive backup (drive-login-start/-poll, drive-status/-passphrase/-backup/-backup-status/-list/-delete/-schedule/-logout/-restore)., 44 = host-authorize, 45 = host-key-export, 46 = knowledge-status/-schedule/-refresh, 47 = General chat (general-list/-new/-open/-rename/-stop/-delete, sessions general/chat_id), 50 = grok worker kind, 51 = grok account sign-in (device code; worker-login-cancel), 52 = gemini account sign-in, fail-fast quota errors, 53 = starred-chat queue (queue-status/-on/-off/-star/-log, sessions.starred), 54 = worker-rename, 55 = inbox (inbox, inbox-dismiss), 56 = no chat PIN, 58 = copy between servers (copy-list/-keygen/-authorize/-probe/-send/-status/-apply/-cancel), 59 = activity view (tool details, todos, chat-changes), 60 = push categories + notify-once (push-categories/-category/-notify-once), 61 = chat-fork + session-worktree
+# 18 = MCP sign-in, 19 = repo delete/rename/visibility, 20 = doctor-start, 21 = chat-file, 22 = chat mode, 23 = chat model, 24 = chat questions, 25 = team, 26 = cluster (accounts + usage), 27 = per-chat workers, 32 = cluster-config (per-chat parallel tasks, hand back to main near the 5 h limit), 30 = push (push-config/-register/-session/-test, sessions.push_done), 33 = skills-update, 34 = migrate (migrate-plan/-keygen/-authorize/-send/-passphrase/-status/-restore), 35 = migrate verify/user/signout/reboot (migrate-sudo-check/-create-user/-verify/-signout-old/-reboot), 36 = migrate-clone + a login key and apt tools in migrate-create-user, 37 = worker kinds (worker-add <name> [claude|codex|gemini], kind in worker-list/cluster; Gemini signs in with worker-set-key), 38 = set-secret-file, _FILE/_CREDENTIALS endings, 39 = hosts (host-list/-probe/-add/-test/-remove/-session/-attach), 40 = host-keygen, auth generated, 41 = host-harden, 42 = host-keyimport, 43 = Google Drive backup (drive-login-start/-poll, drive-status/-passphrase/-backup/-backup-status/-list/-delete/-schedule/-logout/-restore)., 44 = host-authorize, 45 = host-key-export, 46 = knowledge-status/-schedule/-refresh, 47 = General chat (general-list/-new/-open/-rename/-stop/-delete, sessions general/chat_id), 50 = grok worker kind, 51 = grok account sign-in (device code; worker-login-cancel), 52 = gemini account sign-in, fail-fast quota errors, 53 = starred-chat queue (queue-status/-on/-off/-star/-log, sessions.starred), 54 = worker-rename, 55 = inbox (inbox, inbox-dismiss), 56 = no chat PIN, 58 = copy between servers (copy-list/-keygen/-authorize/-probe/-send/-status/-apply/-cancel), 59 = activity view (tool details, todos, chat-changes), 60 = push categories + notify-once (push-categories/-category/-notify-once), 61 = chat-fork + session-worktree, 62 = project files + chat search (files-list/-read/-write/-search, chats-search), briefing (briefing/-schedule), live progress (progress-push), web preview (preview-ports, preview-connect)
 # Bump when the app starts needing a new server feature.
-SCRIPT_API=61
+SCRIPT_API=62
 CLAUDERC_REPO="${CLAUDERC_REPO:-myGIGlife-claude/Claude-RC}"
 CLAUDERC_RAW="${CLAUDERC_RAW:-https://raw.githubusercontent.com}"
 CLAUDERC_API="${CLAUDERC_API:-https://api.github.com}"
@@ -3210,7 +3210,7 @@ ensure_env_hook_locked() {
 }
 
 # ensure_push_hook: run claude-push when a session asks something (Notification)
-# or finishes (Stop). Added once, found again by the command; never touches a
+# or finishes (Stop), and for live progress (UserPromptSubmit, TodoWrite). Added once, found again by the command; never touches a
 # settings file we can't parse. Applies when a session (re)starts.
 ensure_push_hook() {
   local f="$HOME/.claude/settings.json" bin="$HOME/.local/bin/claude-push" tmp
@@ -3218,9 +3218,9 @@ ensure_push_hook() {
   jq -e . "$f" >/dev/null 2>&1 || return 0
   tmp="$(mktemp "$f.XXXXXX")" || return 0
   jq --arg c "$bin" '
-    reduce ("Notification", "Stop") as $e (.;
+    reduce ("Notification", "Stop", "UserPromptSubmit", "PostToolUse") as $e (.;
       if ([.hooks[$e][]?.hooks[]?.command] | index($c)) then .
-      else .hooks[$e] = ((.hooks[$e] // []) + [{hooks:[{type:"command", command:$c}]}]) end)' "$f" >"$tmp" &&
+      else .hooks[$e] = ((.hooks[$e] // []) + [(if $e == "PostToolUse" then {matcher:"TodoWrite"} else {} end) + {hooks:[{type:"command", command:$c}]}]) end)' "$f" >"$tmp" &&
     { cmp -s "$tmp" "$f" || { chmod 600 "$tmp"; mv "$tmp" "$f"; }; }
   rm -f "$tmp"
 }
@@ -4780,6 +4780,7 @@ do_chat_watch() {
 # Caps: 30 files, 20 KB patch per file, 200 KB in all (over = stat only + cut). Secret-looking paths: stat only.
 # git never runs repo-configured commands (fsmonitor, hooks, external diff, textconv) and never writes (no index refresh).
 CHANGES_HIDDEN_RE='(^|/)\.env|\.pem$|\.key$|id_[rd]sa|credentials|secret'
+secret_path() { local LC_ALL=C; [[ "$1" =~ $CHANGES_HIDDEN_RE ]]; }   # the one rule for secret-looking paths (Files uses it too)
 do_chat_changes() {
   [[ $# -eq 1 ]] || bad_args "usage: chat-changes <session>"
   local sess dir gdir base branch sstat tmp pf lines n=0 total=0 cut_total=false added removed path binary hidden cut size untracked
@@ -4806,7 +4807,7 @@ do_chat_changes() {
     n=$((n + 1)); binary=false; hidden=false; cut=false
     [[ "$added" == - ]] && binary=true
     [[ "$added" =~ ^[0-9]+$ && "$removed" =~ ^[0-9]+$ ]] || { added=0; removed=0; }
-    [[ "$path" =~ $CHANGES_HIDDEN_RE ]] && hidden=true
+    secret_path "$path" && hidden=true
     : >"$pf"
     if ! $binary && ! $hidden; then
       cgit "${dopts[@]}" -- "$path" | head -c 20481 >"$pf"
@@ -4824,6 +4825,205 @@ do_chat_changes() {
     '{session:$s, dir:$d, git:true, branch:$br, stat:$st, files:., untracked:$u, cut_total:$ct}' "$lines" >"$tmp/out"
   mv "$tmp/out" "$tmp.out"; rm -rf "$tmp"
   api_ok_file "$tmp.out"
+}
+
+# ---- Web preview (SCRIPT_API 62, docs/tools-design.md): a dev server running in a project, carried to the phone ----
+# One python3 program (stdlib) for both actions, so both use the same rule. A port is allowed only when it is 1024 or
+# higher and EVERY listener that could answer on it is on loopback or any address, belongs to this user, and is held
+# only by processes whose working folder is inside the projects folder (links resolved).
+#   list <projects>            prints {"ports":[...]}
+#   connect <projects> <port>  a refusal prints the usual error JSON; else raw bytes stdin -> port -> stdout
+# (No single quotes inside: it is one single-quoted string.)
+PREVIEW_PY='
+import json, os, select, socket, struct, sys
+
+def listeners():
+    """{port: {4 or 6: [(uid, inode, is_any)]}} for listeners a connection to loopback can reach."""
+    found = {}
+    for path, fam in (("/proc/net/tcp", 4), ("/proc/net/tcp6", 6)):
+        try:
+            with open(path) as f:
+                rows = f.read().splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            col = row.split()
+            if len(col) < 10 or col[3] != "0A":
+                continue
+            addr, port = col[1].split(":")
+            raw = b"".join(struct.pack("=I", int(addr[i:i + 8], 16)) for i in range(0, len(addr), 8))
+            kind = fam
+            if fam == 6 and raw[:12] == bytes(10) + b"\xff\xff":   # ::ffff:127.0.0.1 (Java)
+                raw, kind = raw[12:], 4
+            is_any = not any(raw)
+            if is_any or raw == (b"\x7f\0\0\x01" if kind == 4 else bytes(15) + b"\x01"):
+                found.setdefault(int(port, 16), {}).setdefault(kind, []).append((int(col[7]), col[9], is_any))
+    return found
+
+def holders():
+    """{socket inode: [pid]} for the processes this user can look into."""
+    held = {}
+    for pid in sorted(int(p) for p in os.listdir("/proc") if p.isdigit()):
+        try:
+            fds = os.listdir("/proc/%d/fd" % pid)
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                link = os.readlink("/proc/%d/fd/%s" % (pid, fd))
+            except OSError:
+                continue
+            if link.startswith("socket:["):
+                held.setdefault(link[8:-1], set()).add(pid)
+    return {k: sorted(v) for k, v in held.items()}
+
+def project_of(pid, root):
+    try:
+        cwd = os.readlink("/proc/%d/cwd" % pid)
+    except OSError:
+        return None
+    if not cwd.startswith(root + "/") or not os.path.isdir(cwd):
+        return None
+    return cwd[len(root) + 1:].split("/")[0]
+
+def owner(rows, held, root):
+    """(pid, project) when every listener in rows passes the rule, else None."""
+    first = None
+    for uid, inode, _ in rows:
+        pids = held.get(inode, [])
+        if uid != os.getuid() or not pids:
+            return None
+        for pid in pids:
+            project = project_of(pid, root)
+            if project is None:
+                return None
+            first = first or (pid, project)
+    return first
+
+def name_of(pid):
+    try:
+        with open("/proc/%d/comm" % pid, errors="replace") as f:
+            name = f.read().strip()
+        if name.endswith("MainThread"):   # what newer Node versions call themselves
+            name = os.path.basename(os.readlink("/proc/%d/exe" % pid))
+        return name
+    except OSError:
+        return ""
+
+def allowed(port, fams, held, root):
+    """[(family, address, pid, project)] to dial for this port, best first."""
+    ok = []
+    for kind, fam, addr in ((4, socket.AF_INET, "127.0.0.1"), (6, socket.AF_INET6, "::1")):
+        who = owner(fams[kind], held, root) if port >= 1024 and kind in fams else None
+        if who:
+            ok.append((fam, addr) + who)
+            if kind == 6 and 4 not in fams and any(r[2] for r in fams[6]):   # [::] takes IPv4 too
+                ok.append((socket.AF_INET, "127.0.0.1") + who)
+    return ok
+
+def refuse(code, message):
+    print(json.dumps({"ok": False, "error": {"code": code, "message": message}}))
+    sys.exit(1)
+
+def pump(sock):
+    """Raw bytes both ways, at most one 64 KB block held per direction. Client EOF is passed on as a half-close;
+    ends when the dev server ends or the client has gone."""
+    size = 65536
+    for fd in (0, 1):
+        os.set_blocking(fd, False)
+    sock.setblocking(False)
+    s = sock.fileno()
+    up = down = b""
+    up_open = down_open = True
+    while down or down_open:
+        want = {1: select.POLLOUT if down else 0}   # 0 still reports a client that has gone
+        if up_open and not up:
+            want[0] = select.POLLIN
+        mask = (select.POLLOUT if up else 0) | (select.POLLIN if down_open and not down else 0)
+        if mask:
+            want[s] = mask
+        poll = select.poll()
+        for fd, events in want.items():
+            poll.register(fd, events)
+        ready = dict(poll.poll())
+        if ready.get(1, 0) & (select.POLLERR | select.POLLHUP | select.POLLNVAL):
+            return
+        if 0 in ready:
+            try:
+                up = os.read(0, size)
+                up_open = bool(up)
+            except BlockingIOError:
+                pass
+            except OSError:
+                up_open = False
+            if not up_open:
+                try:
+                    sock.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+        if s in ready and up:
+            try:
+                up = up[sock.send(up):]
+            except BlockingIOError:
+                pass
+            except OSError:   # it takes no more from us, but may still have an answer to read
+                up, up_open = b"", False
+        if s in ready and down_open and not down:
+            try:
+                down = sock.recv(size)
+                down_open = bool(down)
+            except BlockingIOError:
+                pass
+            except OSError:
+                down_open = False
+        if down:
+            try:
+                down = down[os.write(1, down):]
+            except BlockingIOError:
+                pass
+            except OSError:
+                return
+
+root = os.path.realpath(sys.argv[2])
+if sys.argv[1] == "list":
+    held, ports = holders(), []
+    for port, fams in sorted(listeners().items()):
+        ok = allowed(port, fams, held, root)
+        if ok:
+            ports.append({"port": port, "process": name_of(ok[0][2]), "project": ok[0][3]})
+    print(json.dumps({"ports": ports}))
+else:
+    port = int(sys.argv[3])
+    fams = listeners().get(port)
+    targets = allowed(port, fams, holders(), root) if fams else []
+    if not targets:
+        refuse("forbidden", "No dev server of one of your projects is listening on that port.")
+    for fam, addr, _, _ in targets:
+        sock = socket.socket(fam, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(5)
+            sock.connect((addr, port))
+            break
+        except OSError:
+            sock.close()
+    else:
+        refuse("internal", "The dev server did not accept the connection.")
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    pump(sock)
+'
+
+# preview-ports -> {ports:[{port, process, project}]}
+do_preview_ports() {
+  [[ $# -eq 0 ]] || bad_args "preview-ports takes no arguments"
+  need python3
+  api_ok "$(python3 -I -c "$PREVIEW_PY" list "$PROJECTS_DIR")"
+}
+
+# preview-connect <port>: checks the port again, then becomes the byte pump (exec, so no process is left behind it).
+do_preview_connect() {
+  [[ $# -eq 1 && "$1" =~ ^[1-9][0-9]{3,4}$ ]] && (($1 >= 1024 && $1 <= 65535)) || bad_args "usage: preview-connect <port 1024-65535>"
+  need python3
+  exec python3 -I -c "$PREVIEW_PY" connect "$PROJECTS_DIR" "$1" >&3 3>&-
 }
 
 # dialog_open <screen>: a question has the keyboard, so a pasted message would be lost and its Enter could answer it.
@@ -5573,6 +5773,289 @@ do_inbox_dismiss() {
   api_ok "$(inbox_build "$(inbox_cache)" false | jq -c '{count}')"
 }
 
+# ---------------- Project files and chat search (SCRIPT_API 62, docs/tools-design.md) ----------------
+# files-list/-read/-write/-search <project> and chats-search read ONE JSON line on stdin. Requested paths, search words
+# and file text stay out of argv, the environment and the logs (only the rename that ends a save names its file).
+# Path safety: the project folder is entered with `cd -P`; a file is opened first and then judged by where the kernel
+# says the open file really is (/proc/self/fd), so no link, in any part of the path, leads out of the project.
+# Text goes to jq as base64: `jq -Rs` breaks a character that sits on a 64 KB boundary.
+FILES_MAX_TEXT=524288
+FILES_SNIP='def snip($i): (if $i > 60 then "…" + .[$i - 60:] else . end) as $s | $s[0:220] + (if ($s | length) > 220 then "…" else "" end);'
+FILES_UNB64='def unb64: if . == "" then "" else @base64d end;'
+
+# files_input <max bytes>: the JSON line into $FILES_TMP/in. The folder and an unfinished save go when the script ends.
+files_input() {
+  FILES_SAVE=""
+  FILES_TMP="$(mktemp -d)" || api_err internal "Couldn't create a temporary folder."
+  trap 'rc=$?; rm -rf -- "$FILES_TMP"; [[ -z "$FILES_SAVE" ]] || rm -f -- "$FILES_SAVE"; (exit $rc); on_exit' EXIT
+  t 60 head -n 1 | head -c "$1" >"$FILES_TMP/in"
+  exec 0</dev/null
+  jq -es 'length == 1 and (.[0] | type == "object")' "$FILES_TMP/in" >/dev/null 2>&1 || bad_args "Send one JSON object on stdin."
+}
+
+# files_get <key>: that string of the input into the variable of the same name (fails when missing or with a NUL).
+files_get() {
+  IFS= read -r -d '' "$1" < <(jq -j --arg k "$1" '.[$k] | strings | select(any(explode[]; . == 0) | not) | . + "\u0000"' "$FILES_TMP/in")
+}
+
+# files_query <min length>: checks `q` (one line, up to 200 characters).
+files_query() {
+  jq -e --argjson n "$1" '.q | type == "string" and length >= $n and length <= 200 and (any(explode[]; . < 32 or . == 127) | not)' \
+    "$FILES_TMP/in" >/dev/null 2>&1 || bad_args "Search for $1 to 200 characters on one line."
+}
+
+# files_root <project>: enter the project folder; its real path in FILES_ROOT.
+files_root() {
+  valid_project "$1" && [[ "$1" != .git ]] || api_err invalid_name "Invalid project name."
+  [[ -d "$PROJECTS_DIR/$1" ]] || api_err invalid_name "No project named '$1'."
+  [[ ! -L "$PROJECTS_DIR/$1" ]] && cd -P -- "$PROJECTS_DIR/$1" 2>/dev/null || api_err forbidden "That project folder can't be opened."
+  FILES_ROOT="$PWD"
+}
+
+# A relative path without "..", ".", empty parts or .git.
+files_rel_ok() {
+  [[ -n "$1" && ${#1} -le 4096 ]] || return 1
+  case "/$1/" in */../* | */./* | *//* | */.git/*) return 1 ;; esac
+}
+
+# files_inside <real path>: it is in the project and not in .git; its path from there in FILES_REL.
+files_inside() {
+  [[ "$1" == "$FILES_ROOT"/* ]] || return 1
+  FILES_REL="${1#"$FILES_ROOT"/}"
+  files_rel_ok "$FILES_REL"
+}
+
+# files_open <path>: a readable, regular, not secret file of the project, open as FILES_SRC (each `<"$FILES_SRC"` starts at 0).
+files_open() {
+  local real="" fd=""
+  files_rel_ok "$1" || api_err forbidden "That path isn't allowed."
+  ! secret_path "$1" || api_err forbidden "That file may hold secrets, so it isn't shown."
+  [[ -e "./$1" ]] || api_err invalid_name "That file isn't on the server any more."
+  [[ -f "./$1" ]] || api_err invalid_name "That isn't a regular file."   # before opening: a FIFO would block
+  { exec {fd}<"./$1"; } 2>/dev/null || api_err forbidden "That file can't be read."
+  IFS= read -r -d '' real < <(readlink -z /proc/self/fd/0 <&"$fd")
+  files_inside "$real" || api_err forbidden "That file isn't in this project."
+  ! secret_path "$FILES_REL" || api_err forbidden "That file may hold secrets, so it isn't shown."
+  FILES_SRC="/proc/self/fd/$fd"
+}
+
+# files_text <file> <out>: the file as a JSON string; fails unless it comes back byte for byte (binary: a NUL or not UTF-8).
+files_text() {
+  tr -d '\000' <"$1" | cmp -s - "$1" || return 1
+  base64 -w0 <"$1" | jq -Rs "$FILES_UNB64 unb64" >"$2" 2>/dev/null && jq -j . "$2" | cmp -s - "$1"
+}
+
+files_sha() { sha256sum | cut -d' ' -f1; }
+
+# files-list <project>: {"path"} ("" = the project folder) -> {path, entries:[{name,dir,size,mtime,secret}], cut}.
+# A link that leaves the project is only a name: no size, not a folder, nothing about its target.
+do_files_list() {
+  [[ $# -eq 1 ]] || bad_args "usage: files-list <project>"
+  local path="" at="" type size mtime name dir secret real n=0 cut=false
+  files_input 65536; files_root "$1"
+  files_get path || bad_args "files-list needs a path."
+  if [[ -n "$path" ]]; then
+    files_rel_ok "$path" || api_err forbidden "That path isn't allowed."
+    [[ -d "./$path" ]] || api_err invalid_name "That folder isn't on the server any more."
+    cd -P -- "./$path" 2>/dev/null || api_err forbidden "That folder can't be opened."
+    files_inside "$PWD" || api_err forbidden "That folder isn't in this project."
+    at="$FILES_REL/"
+  fi
+  [[ -r . ]] || api_err forbidden "That folder can't be read."
+  : >"$FILES_TMP/rows"
+  # "/" can't be in a name, so it separates the fields; the first one puts folders (and links to one) first.
+  while IFS=/ read -r -d '' _ type size mtime name; do
+    if ((++n > 1000)); then cut=true; break; fi
+    dir=false secret=false
+    if secret_path "$at$name" || secret_path "$path/$name"; then secret=true; fi
+    case "$type" in
+      d) dir=true size=0 ;;
+      f) ;;
+      l)
+        size=0 real=""
+        IFS= read -r -d '' real < <(realpath -ez -- "./$name" 2>/dev/null)
+        if files_inside "$real"; then
+          if [[ -d "$real" ]]; then dir=true
+          elif [[ -f "$real" ]]; then read -r size mtime < <(stat -L -c '%s %Y' -- "./$name" 2>/dev/null); fi
+          if secret_path "$FILES_REL"; then secret=true; fi
+        fi ;;
+      *) size=0 ;;
+    esac
+    printf '%s\0' "$name" "$dir" "${size:-0}" "${mtime%%.*}" "$secret" >>"$FILES_TMP/rows"
+  done < <(t 15 find . -mindepth 1 -maxdepth 1 ! -name .git \( -xtype d -printf 0 -o -printf 1 \) -printf '/%y/%s/%T@/%f\0' 2>/dev/null |
+    LC_ALL=C sort -z -t/ -k1,1 -k5 | head -z -n 1001)
+  base64 -w0 <"$FILES_TMP/rows" | jq -Rsc --slurpfile in "$FILES_TMP/in" --argjson cut "$cut" "$FILES_UNB64"'
+    unb64 | split("\u0000") | [range(0; length - 1; 5) as $i | .[$i:$i + 5]
+      | {name:.[0], dir:(.[1] == "true"), size:(.[2] | tonumber), mtime:(.[3] | tonumber? // 0), secret:(.[4] == "true")}]
+    | {path:$in[0].path, entries:sort_by((.dir | not), .name), cut:$cut}' >"$FILES_TMP/out"
+  api_ok_file "$FILES_TMP/out"
+}
+
+# files-read <project>: {"path"} -> {path, size, sha, text, binary, cut}. Text up to 512 KB (cut = the file goes on).
+do_files_read() {
+  [[ $# -eq 1 ]] || bad_args "usage: files-read <project>"
+  local path="" raw size sha n cut=false binary=true
+  files_input 65536; files_root "$1"
+  files_get path || bad_args "files-read needs a path."
+  files_open "$path"
+  raw="$FILES_TMP/raw"
+  head -c $((FILES_MAX_TEXT + 1)) <"$FILES_SRC" >"$raw"
+  size="$(stat -c %s "$raw")"
+  if ((size > FILES_MAX_TEXT)); then
+    cut=true
+    size="$(stat -c %s - <"$FILES_SRC")"
+    sha="$(t 20 sha256sum <"$FILES_SRC" | cut -d' ' -f1)"   # empty for a file too big to hash in 20 s (it can't be saved anyway)
+    for n in 0 1 2 3; do   # the cut may fall inside a character
+      truncate -s $((FILES_MAX_TEXT - n)) "$raw"
+      if files_text "$raw" "$FILES_TMP/text"; then binary=false; break; fi
+    done
+  else
+    sha="$(files_sha <"$raw")"
+    if files_text "$raw" "$FILES_TMP/text"; then binary=false; fi
+  fi
+  if $binary; then echo '""' >"$FILES_TMP/text"; fi
+  jq -nc --slurpfile in "$FILES_TMP/in" --slurpfile tx "$FILES_TMP/text" --argjson size "$size" --arg sha "$sha" --argjson b "$binary" --argjson c "$cut" \
+    '{path:$in[0].path, size:$size, sha:$sha, text:$tx[0], binary:$b, cut:$c}' >"$FILES_TMP/out"
+  api_ok_file "$FILES_TMP/out"
+}
+
+# files-write <project>: {"path", "sha", "text"} -> {path, size, sha}. Only an existing text file whose content still has
+# that sha (else `changed`), never through a link: a temp file next to it, then a rename.
+do_files_write() {
+  [[ $# -eq 1 ]] || bad_args "usage: files-write <project>"
+  local path="" sha="" new old size base lk=""
+  files_input 4000000; files_root "$1"   # 512 KB of text can be six times that as JSON
+  new="$FILES_TMP/new" old="$FILES_TMP/old"
+  files_get path && files_get sha && [[ "$sha" =~ ^[0-9a-f]{64}$ ]] && jq -e '.text | type == "string"' "$FILES_TMP/in" >/dev/null ||
+    bad_args "files-write needs a path, a sha and a text."
+  jq -j .text "$FILES_TMP/in" >"$new" || api_err internal "Couldn't store the text."
+  size="$(stat -c %s "$new")"
+  ((size <= FILES_MAX_TEXT)) || api_err invalid_name "That text is bigger than 512 KB."
+  files_text "$new" "$FILES_TMP/text" || bad_args "Only plain text can be saved."
+  files_open "$path"
+  [[ "$FILES_REL" == "$path" ]] || api_err forbidden "Files behind a link can't be saved."
+  [[ -w "$FILES_SRC" ]] || api_err forbidden "That file is read-only."
+  head -c $((FILES_MAX_TEXT + 1)) <"$FILES_SRC" >"$old"
+  (($(stat -c %s "$old") <= FILES_MAX_TEXT)) || api_err invalid_name "Files bigger than 512 KB can't be saved."
+  [[ "$(files_sha <"$old")" == "$sha" ]] || api_err changed "That file changed on the server. Open it again."
+  files_text "$old" "$FILES_TMP/text" || api_err invalid_name "Only text files can be saved."
+  # Stay in the file's own folder from here on, so swapping a parent folder for a link changes nothing.
+  if [[ "$path" == */* ]]; then cd -P -- "./${path%/*}" 2>/dev/null || api_err changed "That folder changed on the server."; fi
+  base="${path##*/}"
+  [[ "$PWD/$base" == "$FILES_ROOT/$path" ]] || api_err forbidden "Files behind a link can't be saved."
+  exec {lk}>>"$API_STATE_DIR/files.lock"
+  flock -w 20 "$lk" || api_err busy "Another save is still running. Try again in a moment."
+  FILES_SAVE="$(mktemp ./.clauderc-save.XXXXXX 2>/dev/null)" || api_err forbidden "The server can't write in that folder."
+  cat "$new" >"$FILES_SAVE" && chmod --reference="$FILES_SRC" "$FILES_SAVE" || api_err internal "Couldn't save the file."
+  # Last look, right before the rename: Claude may have edited it meanwhile.
+  [[ -f "./$base" && ! -L "./$base" && "$(files_sha <"./$base")" == "$sha" ]] || api_err changed "That file changed on the server. Open it again."
+  mv -fT -- "$FILES_SAVE" "./$base" || api_err internal "Couldn't save the file."
+  FILES_SAVE=""
+  jq -nc --slurpfile in "$FILES_TMP/in" --argjson size "$size" --arg sha "$(files_sha <"$new")" '{path:$in[0].path, size:$size, sha:$sha}' >"$FILES_TMP/out"
+  api_ok_file "$FILES_TMP/out"
+}
+
+# files-search <project>: {"q", "kind":"name"|"text"} -> {hits:[{path, line, text}], cut}; name hits have line 0 and no
+# text. At most 200 hits and 15 s (cut = there may be more). Links, .git, build output, secret and binary files are skipped.
+do_files_search() {
+  [[ $# -eq 1 ]] || bad_args "usage: files-search <project>"
+  local q="" kind="" p line n=0 cut=false left end=$((SECONDS + 15)) list
+  local -a codes
+  files_input 65536; files_root "$1"
+  files_query 1; files_get q
+  files_get kind && [[ "$kind" == name || "$kind" == text ]] || bad_args "kind is name or text."
+  list="$FILES_TMP/list"; : >"$FILES_TMP/rows"
+  t 15 find . -type d \( -name .git -o -name node_modules -o -name build -o -name dist -o -name out -o -name target -o -name .gradle \
+    -o -name .next -o -name .cache -o -name __pycache__ \) -prune -o -type f ! -name .git -print0 2>/dev/null |
+    LC_ALL=C grep -zvE -- "$CHANGES_HIDDEN_RE" | LC_ALL=C sort -z >"$list"
+  codes=("${PIPESTATUS[@]}")
+  if ((codes[0] >= 124)); then cut=true; fi   # out of time
+  if [[ "$kind" == name ]]; then
+    while IFS= read -r -d '' p; do
+      if ((SECONDS >= end)); then cut=true; break; fi
+      [[ "${p##*/}" == *"$q"* ]] || continue
+      if ((++n > 200)); then cut=true; break; fi
+      printf '%s\0' "${p#./}" 0 "" >>"$FILES_TMP/rows"
+    done <"$list"
+  else
+    printf '%s\n' "$q" >"$FILES_TMP/q"
+    left=$((end - SECONDS)); ((left > 0)) || left=1
+    LC_ALL=C t "$left" xargs -0 -r grep -FnHZI -D skip -m 201 -f "$FILES_TMP/q" -- <"$list" 2>/dev/null |
+      LC_ALL=C cut -b1-5000 | head -n 1000 >"$FILES_TMP/found"
+    codes=("${PIPESTATUS[@]}")
+    if ((codes[0] == 124 || codes[0] == 137 || $(wc -l <"$FILES_TMP/found") >= 1000)); then cut=true; fi
+    # Each hit is "path NUL line:text"; a path may hold newlines, the text can't.
+    while IFS= read -r -d '' p && IFS= read -r line; do
+      if ((++n > 200)); then cut=true; break; fi
+      printf '%s\0' "${p#./}" "${line%%:*}" "${line#*:}" >>"$FILES_TMP/rows"
+    done <"$FILES_TMP/found"
+  fi
+  base64 -w0 <"$FILES_TMP/rows" | jq -Rsc --slurpfile in "$FILES_TMP/in" --argjson cut "$cut" "$FILES_UNB64 $FILES_SNIP"'
+    $in[0].q as $q | unb64 | split("\u0000") | [range(0; length - 1; 3) as $i | .[$i:$i + 3]
+      | {path:.[0], line:(.[1] | tonumber? // 0), text:(.[2] | sub("\\s+$"; "") | sub("^\\s+"; "")
+          | snip(split($q) | if length > 1 then .[0] | length else 0 end))}] | {hits:., cut:$cut}' >"$FILES_TMP/out"
+  api_ok_file "$FILES_TMP/out"
+}
+
+# chats-search: {"q"} -> {hits:[{session, general, title, role, ts, snippet}], cut}, newest first: at most 50, 3 per
+# conversation, 20 s. Only what chat-history can open: the live conversation of each running code session, and General
+# chats (general = the id; session "" while stopped). Only your messages and Claude's replies, never tools' input or
+# output; also left out: subagent prompts, injected notes and the summary after a compaction (they can quote either).
+do_chats_search() {
+  [[ $# -eq 0 ]] || bad_args "chats-search reads the search on stdin"
+  local end=$((SECONDS + 20)) cut=false line name id d f left running title
+  local -a panes codes
+  local -A read_files=()
+  files_input 65536; files_query 2
+  : >"$FILES_TMP/chats"; : >"$FILES_TMP/hits"
+  jq -r '.q | tojson | .[1:-1]' "$FILES_TMP/in" >"$FILES_TMP/q"   # as it is written inside a transcript line
+  mapfile -t panes < <(claude_panes)
+  running=" "
+  for line in "${panes[@]}"; do
+    name="${line%%@@*}"; running+="$name "
+    valid_project "$name" && ! general_dir_of "$name" >/dev/null || continue
+    f="$(chat_transcript "$name")"
+    [[ -z "$f" ]] || printf '%s\x1f%s\x1f\x1f%s\n' "$(stat -c %Y -- "$f")" "$name" "$f" >>"$FILES_TMP/chats"
+  done
+  for d in "$CHAT_DIR"/*/; do
+    d="${d%/}"; id="${d##*/}"
+    [[ "$id" =~ $GENERAL_ID_RE && ! -L "$d" ]] || continue
+    if ((SECONDS >= end)); then cut=true; break; fi
+    f="$(general_transcript "$d")"; [[ -n "$f" ]] || continue
+    name=""
+    if [[ "$running" == *" chat-$id "* ]] && general_dir_of "chat-$id" >/dev/null; then name="chat-$id"; fi
+    printf '%s\x1f%s\x1f%s\x1f%s\n' "$(stat -c %Y -- "$f")" "$name" "$id" "$f" >>"$FILES_TMP/chats"
+  done
+  while IFS=$'\x1f' read -r _ name id f; do
+    [[ -z "${read_files[$f]:-}" ]] || continue   # two sessions in one folder can share a conversation
+    read_files[$f]=1
+    left=$((end - SECONDS))
+    if ((left <= 0)); then cut=true; break; fi
+    # grep picks the few lines worth parsing; jq then looks at the message text only.
+    LC_ALL=C.UTF-8 t "$left" grep -aiF -f "$FILES_TMP/q" -- "$f" 2>/dev/null </dev/null | t "$left" jq -Rc --slurpfile in "$FILES_TMP/in" "$FILES_SNIP"'
+      ($in[0].q | gsub("(?<c>[\\\\^$.|?*+()\\[\\]{}])"; "\\\(.c)")) as $re
+      | fromjson? | objects | select((.isMeta or .isSidechain or .isCompactSummary) | not) | . as $l
+      | (if .type == "assistant" then "assistant" else "user" end) as $role
+      | (if .type == "user" or .type == "assistant" then (.message.content? | if type == "array" then .[] | objects | select(.type == "text") | .text else . end)
+         elif .type == "attachment" and .attachment.type? == "queued_command" then .attachment.prompt
+         else empty end)
+      | strings | select($role == "assistant" or (startswith("<") | not))
+      | ([match($re; "i").offset][0] // empty) as $i
+      | {role:$role, ts:($l.timestamp // "" | tostring), snippet:(snip($i) | gsub("\\s+"; " "))}' >"$FILES_TMP/found" 2>/dev/null
+    codes=("${PIPESTATUS[@]}")
+    if ((codes[0] >= 124 || codes[1] >= 124)); then cut=true; fi
+    [[ -s "$FILES_TMP/found" ]] || continue
+    title="$name"
+    if [[ -n "$id" ]]; then title="$(general_title "$CHAT_DIR/$id" "$f")"; fi
+    printf '%s' "$title" >"$FILES_TMP/title"
+    jq -sc --arg s "$name" --arg g "$id" --rawfile ti "$FILES_TMP/title" '{cut:(length > 3), hits:(sort_by(.ts) | .[-3:]
+      | map({session:$s, general:(if $g == "" then null else $g end), title:$ti} + .))}' "$FILES_TMP/found" >>"$FILES_TMP/hits"
+  done < <(sort -rn "$FILES_TMP/chats")
+  jq -sc --argjson cut "$cut" '[.[].hits[]] as $h | {hits:($h | sort_by(.ts) | reverse | .[0:50]), cut:($cut or any(.[]; .cut) or ($h | length) > 50)}' \
+    "$FILES_TMP/hits" >"$FILES_TMP/out"
+  api_ok_file "$FILES_TMP/out"
+}
+
 # chat-commands <session>: stdin = PIN. The slash commands Claude can run there beyond the built-ins:
 # your skills and commands, the project's, and those of enabled plugins (as plugin:name).
 do_chat_commands() {
@@ -5772,6 +6255,193 @@ do_chat_log() {
   [[ $# -eq 0 ]] || bad_args "chat-log takes no arguments"
   api_ok "$( { tail -n 100 "$CHAT_LOG" 2>/dev/null || true; } | jq -Rsc '
     split("\n") | map(select(length > 0) | split("\t") | {ts:.[0], session:.[1], action:.[2]}) | reverse')"
+}
+
+# ======================================================================
+# Morning briefing and live progress (SCRIPT_API 62; docs/tools-design.md, docs/ultimate-design.md section 2)
+# State in $BRIEFING_DIR (700, files 600): last = when the owner last saw a briefing, schedule.json = {time, tz, from}
+# (from = the first local day to send on), sent = "<local day> ok" or "<local day> <tries so far>".
+# ======================================================================
+BRIEFING_DIR="$LAUNCHER_CONFIG_DIR/briefing"
+BRIEFING_CRON_MARK="# clauderc-briefing"
+BRIEFING_TRIES=6                                     # pushes no phone took, per day (one try per 5-minute tick)
+PROGRESS_ON="$LAUNCHER_CONFIG_DIR/push-progress/on"  # exists = live progress pushes on (read by claude-push, which keeps its state next to it)
+
+briefing_init() { mkdir -p "$BRIEFING_DIR" && chmod 700 "$BRIEFING_DIR"; }
+
+# The parts of a briefing: each prints one JSON value and runs in its own background subshell, so a broken one costs only its own field.
+briefing_sessions() {
+  sessions_list_json | jq -c '{total:length, working:(map(select(.busy and (.waiting | not))) | length), waiting:(map(select(.waiting)) | length)}
+    | . + {idle:(.total - .working - .waiting)}'
+}
+
+# Counts from the queue log since $1 (now = $2). limited_min: minutes between "limited" and "resumed" (or "off") in that time.
+briefing_queue() {
+  { cat "$QUEUE_DIR/log.1" "$QUEUE_DIR/log" 2>/dev/null || true; } |
+    jq -Rnc --argjson since "$1" --argjson now "$2" --argjson on "$(queue_conf | jq -c '.enabled == true')" '
+      def after($t): [$t, $since] | max;
+      reduce (inputs | split("\t") | select(length >= 3) | {t:(.[0] | try fromdateiso8601 catch null), s:.[1], e:.[2]} | select(.t != null and .t <= $now)) as $l
+        ({done:0, questions:0, per:{}, lim:null, sec:0};
+         if $l.e == "limited" then .lim = (.lim // $l.t)
+         elif ($l.e == "resumed" or $l.e == "off") and .lim != null then .sec += ([$l.t - after(.lim), 0] | max) | .lim = null
+         elif $l.t < $since then .
+         elif $l.e == "done" then .done += 1 | .per[$l.s] += 1
+         elif $l.e == "question" then .questions += 1
+         else . end)
+      | (if .lim != null then .sec += ($now - after(.lim)) else . end)
+      | {enabled:$on, done, questions, limited_min:(.sec / 60 | floor), per_chat:(.per | to_entries | map({session:.key, done:.value}) | sort_by(-.done))}'
+}
+
+# {repo, commits, subjects} per project folder. Local branches of the main folder only: they include its worktrees' commits.
+briefing_repos() {
+  local d slug n seen=" "
+  for d in "$PROJECTS_DIR"/*/; do
+    d="${d%/}"
+    [[ -d "$d/.git" ]] || continue
+    slug="$(origin_slug "$d")"; [[ "$slug" =~ $REPO_RE ]] || slug="${d##*/}"
+    [[ "$seen" != *" $slug "* ]] || continue
+    seen+="$slug "
+    n="$(t 10 git -C "$d" rev-list --count --since="@$1" HEAD --branches 2>/dev/null </dev/null)"
+    [[ "$n" =~ ^[0-9]+$ ]] || n=0   # an empty or broken repo
+    { ((n == 0)) || t 10 git -C "$d" log --since="@$1" --format=%s -n 3 HEAD --branches 2>/dev/null </dev/null || true; } |
+      jq -Rnc --arg r "$slug" --argjson n "$n" '{repo:$r, commits:$n, subjects:[inputs | gsub("[[:cntrl:]]"; "") | .[0:80]]}'
+  done | jq -sc .
+}
+
+briefing_usage() {
+  QNOW="$1"; queue_usage   # the shared cache (it refreshes itself, rate-limited); numbers older than 30 minutes are dropped
+  jq -cn --arg f "$QFIVE" --arg s "$QSEVEN" --arg fr "$QFIVE_R" --arg sr "$QSEVEN_R" 'def v: if . == "" then null else . end;
+    {five:($f | tonumber? // null), seven:($s | tonumber? // null), five_resets:($fr | v), seven_resets:($sr | v)}'
+}
+
+briefing_health() {
+  local f ok=true k="" dr=""
+  for f in "$HOME/claude-setup.sh" "$HOME/bin/claude-launcher-api" "$HOME/.local/bin/claude-backup" "$HOME/.local/bin/clauderc-team" "$HOME/.local/bin/claude-push"; do
+    [[ -x "$f" ]] || ok=false
+  done
+  k="$(head -n 1 "$LAUNCHER_CONFIG_DIR/knowledge/VERSION" 2>/dev/null)"
+  if [[ "$k" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then k="$(date -d "$k" +%s 2>/dev/null)"; else k=""; fi
+  dr="$(jq -r '.time // empty' "$DRIVE_LAST" 2>/dev/null)"
+  [[ -z "$dr" ]] || dr="$(date -d "$dr" +%s 2>/dev/null)"
+  jq -cn --argjson now "$1" --argjson ok "$ok" --arg k "$k" --arg dr "$dr" \
+    --arg disk "$(df -P "$HOME" 2>/dev/null | awk 'NR == 2 {print 100 - $5}')" --arg load "$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)" \
+    --arg up "$(awk '{print int($1 / 86400)}' /proc/uptime 2>/dev/null)" '
+    def num: tonumber? // null;
+    def age: num | if . == null then null else ([($now - .) / 86400 | floor, 0] | max) end;
+    {disk_free_pct:($disk | num), load1:($load | num), uptime_days:($up | num), scripts_ok:$ok, knowledge_age_days:($k | age), drive_backup_age_days:($dr | age)}'
+}
+
+# briefing_part <file> <default>: what that part wrote, or the default when it failed.
+briefing_part() { jq -ec 'objects, arrays' "$1" 2>/dev/null || printf '%s' "$2"; }
+
+# briefing_json <now>: the whole briefing; names, counts, times and commit subjects, never chat text.
+briefing_json() {
+  local now="$1" since tmp rc=0 nousage='{"five":null,"seven":null,"five_resets":null,"seven_resets":null}'
+  since="$(cat "$BRIEFING_DIR/last" 2>/dev/null)"
+  [[ "$since" =~ ^[1-9][0-9]{0,10}$ ]] && ((since <= now)) || since=$((now - 86400))
+  tmp="$(mktemp -d)" || return 1
+  ( briefing_sessions ) >"$tmp/sessions" 2>/dev/null &
+  ( briefing_queue "$since" "$now" ) >"$tmp/queue" 2>/dev/null &
+  ( briefing_repos "$since" ) >"$tmp/repos" 2>/dev/null &
+  ( briefing_usage "$now" ) >"$tmp/usage" 2>/dev/null &
+  ( briefing_health "$now" ) >"$tmp/health" 2>/dev/null &
+  ( do_inbox ) 3>"$tmp/inbox" >/dev/null 2>&1 &   # refreshes the gh cache when it is old; its answer (or error) lands in the file
+  wait
+  inbox_cache >"$tmp/gh"
+  jq -cn --argjson now "$now" --argjson since "$since" --slurpfile gh "$tmp/gh" \
+    --argjson s "$(briefing_part "$tmp/sessions" null)" --argjson q "$(briefing_part "$tmp/queue" null)" \
+    --argjson r "$(briefing_part "$tmp/repos" '[]')" --argjson h "$(briefing_part "$tmp/health" null)" \
+    --argjson u "$(briefing_part "$tmp/usage" "$nousage")" --argjson i "$(briefing_part "$tmp/inbox" null)" '
+    def n($c; $one; $many): if ($c // 0) > 0 then "\($c) \(if $c == 1 then $one else $many end)" else empty end;
+    ($gh[0] // {}) as $g | ($g.logins // {}) as $l
+    | [$r[] | ($g.repos[.repo]? // null) as $e
+       | . + {fails:($e.builds // [] | length), prs_ready:($e.prs // [] | length)}
+       | . + {build:(if $e == null then null elif .fails > 0 then "red" else "green" end)}
+       | select(.commits > 0 or .fails > 0 or .prs_ready > 0)] as $repos
+    | {since:$since, now:$now,
+       headline:([n($q.done; "task done"; "tasks done"), n($q.questions; "question"; "questions"), n($s.waiting; "chat waiting"; "chats waiting"),
+                  n($repos | map(.prs_ready) | add; "PR to merge"; "PRs to merge"), n($repos | map(.fails) | add; "build failed"; "builds failed")]
+                 | join(" · ") | if . == "" then "Nothing needs you" else . end),
+       sessions:$s, queue:$q, repos:($repos | map({repo, commits, subjects, build, prs_ready})), usage:$u,
+       health:(if $h == null then null else $h + {logins_failed:[(if $l.claude == false then "claude" else empty end), (if $l.github == false then "github" else empty end),
+         (($l.workers // {}) | to_entries[] | select(.value == false) | "worker:\(.key)")]} end),
+       inbox_count:($i.data.count? // null)}' || rc=1
+  rm -rf -- "$tmp"
+  return "$rc"
+}
+
+# briefing [--seen]: the briefing since the owner last saw one (default: 24 hours). --seen = it was shown, so the next one starts now.
+do_briefing() {
+  [[ $# -eq 0 || ( $# -eq 1 && "$1" == --seen ) ]] || bad_args "usage: briefing [--seen]"
+  local now="${CLAUDERC_NOW:-$(date +%s)}"
+  if [[ $# -eq 1 ]]; then
+    briefing_init && inbox_put "$BRIEFING_DIR/last" "$now" || api_err internal "Couldn't save that the briefing was seen."
+    api_ok "$(jq -cn --argjson t "$now" '{seen:$t}')"
+  fi
+  api_ok "$(briefing_json "$now")"
+}
+
+briefing_tz_ok() { [[ "$1" =~ ^[A-Za-z]+(/[A-Za-z0-9_+-]+){0,2}$ ]] && [[ "$1" == UTC || -f "/usr/share/zoneinfo/$1" ]]; }
+
+# briefing-schedule [<HH:MM> [tz] | off]: the daily push. No arguments = just answer {time, tz} (both null when off).
+# Without a tz: the saved one, else the server's. A time already past today starts tomorrow.
+do_briefing_schedule() {
+  local f="$BRIEFING_DIR/schedule.json" tz now day hm out
+  if [[ $# -eq 1 && "$1" == off ]]; then
+    rm -f "$f"
+    if command -v crontab >/dev/null 2>&1; then cron_line_set "$BRIEFING_CRON_MARK" off || api_err internal "Couldn't update your crontab."; fi
+  elif [[ $# -ge 1 && $# -le 2 && "$1" =~ ^([01][0-9]|2[0-3]):(00|15|30|45)$ ]]; then
+    tz="${2:-$(jq -r '.tz // empty' "$f" 2>/dev/null)}"
+    [[ -n "$tz" ]] || tz="$(readlink -f /etc/localtime 2>/dev/null | sed -n 's#.*/zoneinfo/##p')"
+    briefing_tz_ok "${tz:=UTC}" || api_err invalid_name "The server doesn't know that time zone."
+    need crontab
+    [[ "$SCRIPT_PATH" =~ ^/[A-Za-z0-9._/-]+$ ]] || api_err internal "The script's path can't go in a crontab line."
+    now="${CLAUDERC_NOW:-$(date +%s)}"
+    read -r day hm < <(TZ="$tz" date -d "@$now" '+%F %H:%M')
+    [[ "$hm" < "$1" ]] || day="$(date -d "$day +1 day" +%F)"
+    briefing_init && inbox_put "$f" "$(jq -cn --arg t "$1" --arg z "$tz" --arg d "$day" '{time:$t, tz:$z, from:$d}')" || api_err internal "Couldn't save the schedule."
+    cron_line_set "$BRIEFING_CRON_MARK" on "*/5 * * * * '$SCRIPT_PATH' --briefing-tick >/dev/null 2>&1 $BRIEFING_CRON_MARK" || api_err internal "Couldn't update your crontab."
+  elif [[ $# -ne 0 ]]; then
+    bad_args "usage: briefing-schedule [<HH:00|15|30|45> [time zone] | off]"
+  fi
+  out="$(jq -c '{time, tz}' "$f" 2>/dev/null)"
+  api_ok "${out:-$(jq -cn '{time:null, tz:null}')}"
+}
+
+# briefing_tick (cron, every 5 minutes): push the headline once per local day, at the first tick at or after the chosen time.
+# A push no phone took is tried again on the next ticks, BRIEFING_TRIES times in all.
+briefing_tick() {
+  exec 3>/dev/null </dev/null   # no caller to answer
+  local f="$BRIEFING_DIR/schedule.json" bin="$HOME/.local/bin/claude-push" now time tz from day hm sday="" tries=0 r
+  [[ -f "$f" && -x "$bin" ]] || return 0
+  exec 8>>"$BRIEFING_DIR/tick.lock"
+  flock -n 8 || return 0
+  now="${CLAUDERC_NOW:-$(date +%s)}"
+  read -r time tz from < <(jq -r '"\(.time) \(.tz) \(.from)"' "$f" 2>/dev/null)
+  briefing_tz_ok "${tz:-}" || return 0
+  read -r day hm < <(TZ="$tz" date -d "@$now" '+%F %H:%M')
+  [[ ! "$hm" < "$time" && ! "$day" < "$from" ]] || return 0
+  read -r sday tries < <(cat "$BRIEFING_DIR/sent" 2>/dev/null)
+  if [[ "$sday" != "$day" ]]; then tries=0; fi
+  [[ "$tries" =~ ^[0-9]$ ]] && ((tries < BRIEFING_TRIES)) || return 0   # "ok" = sent
+  inbox_put "$BRIEFING_DIR/sent" "$day $((tries + 1))" || return 0       # saved first: a crash can't make it push all day
+  r="$(briefing_json "$now" | jq -c '{title:"Morning briefing", body:.headline}' | timeout 90 "$bin" --briefing 2>/dev/null)"
+  if jq -e '.sent > 0' >/dev/null 2>&1 <<<"$r"; then inbox_put "$BRIEFING_DIR/sent" "$day ok"; fi
+}
+
+# progress-push [on|off]: live progress messages from Claude's hooks (start, todo counts, end). Off by default.
+do_progress_push() {
+  local on=false
+  case "$#:${1:-}" in
+    0:) ;;
+    1:on)
+      mkdir -p "${PROGRESS_ON%/*}" && chmod 700 "${PROGRESS_ON%/*}" && : >"$PROGRESS_ON" || api_err internal "Couldn't save the setting."
+      ensure_push_hook ;;
+    1:off) rm -f "$PROGRESS_ON" ;;
+    *) bad_args "usage: progress-push [on|off]" ;;
+  esac
+  [[ -e "$PROGRESS_ON" ]] && on=true
+  api_ok "$(jq -cn --argjson on "$on" '{on:$on}')"
 }
 
 # ======================================================================
@@ -7329,8 +7999,9 @@ api_main() {
   shift || true
   case "$cmd" in
     login-claude-code | login-github | login-aws-keys | login-gitlab | login-docker | run | claude-cmd | login-token | install-cli | set-secret | set-secret-file | login-keystore | login-apple | youtube-login-start | \
+      files-list | files-read | files-write | files-search | chats-search | \
       chat-pin-set | queue-on | queue-star | chat-open | chat-history | chat-watch | chat-changes | general-rename | chat-send | chat-interrupt | chat-commands | permissions-get | permissions-set | chat-file | upload | mcp-auth-start | mcp-auth-finish | push-setup | worker-add | worker-set | worker-set-key | worker-login-code | cluster-assign | \
-      migrate-authorize | migrate-send | migrate-restore | migrate-sudo-check | migrate-create-user | migrate-reboot | copy-list | copy-authorize | copy-probe | copy-send | copy-apply | host-probe | host-add | host-keyimport | host-authorize | host-harden | drive-passphrase) ;;  # these read stdin
+      migrate-authorize | migrate-send | migrate-restore | migrate-sudo-check | migrate-create-user | migrate-reboot | copy-list | copy-authorize | copy-probe | copy-send | copy-apply | preview-connect | host-probe | host-add | host-keyimport | host-authorize | host-harden | drive-passphrase) ;;  # these read stdin
     *) exec 0</dev/null ;;
   esac
 
@@ -7353,6 +8024,14 @@ api_main() {
     queue-log)           do_queue_log "$@" ;;
     inbox)               do_inbox "$@" ;;
     inbox-dismiss)       do_inbox_dismiss "$@" ;;
+    files-list)          do_files_list "$@" ;;
+    files-read)          do_files_read "$@" ;;
+    files-write)         do_files_write "$@" ;;
+    files-search)        do_files_search "$@" ;;
+    chats-search)        do_chats_search "$@" ;;
+    briefing)            do_briefing "$@" ;;
+    briefing-schedule)   do_briefing_schedule "$@" ;;
+    progress-push)       do_progress_push "$@" ;;
     sessions)            [[ $# -eq 0 ]] || bad_args "sessions takes no arguments"; do_sessions ;;
     general-list)        do_general_list "$@" ;;
     general-new)         do_general_new "$@" ;;
@@ -7470,6 +8149,8 @@ api_main() {
     chat-history)        do_chat_history "$@" ;;
     chat-watch)          do_chat_watch "$@" ;;
     chat-changes)        do_chat_changes "$@" ;;
+    preview-ports)       do_preview_ports "$@" ;;
+    preview-connect)     do_preview_connect "$@" ;;
     chat-send)           do_chat_send "$@" ;;
     chat-interrupt)      do_chat_interrupt "$@" ;;
     chat-commands)       do_chat_commands "$@" ;;
@@ -7495,6 +8176,7 @@ main() {
     --migrate-worker) shift; migrate_worker "$@" ;;
     --drive-backup-run) shift; drive_backup_run "$@" ;;
     --queue-tick) queue_tick ;;
+    --briefing-tick) briefing_tick ;;
     --mcp-refresh) mcp_refresh_now ;;
     --version) echo "$SCRIPT_API" ;;
     -h | --help) sed -n '2,10p' "$SCRIPT_PATH" | sed 's/^# \{0,1\}//' ;;

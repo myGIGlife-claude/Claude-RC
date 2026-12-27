@@ -43,6 +43,201 @@ api() {
 jqt() { jq -e "$1" >/dev/null 2>&1 <<<"$OUT"; echo $?; }
 jqa() { jq -e "$@" >/dev/null 2>&1 <<<"$OUT"; echo $?; }   # jqa [jq options] <filter>
 
+# ---- Project files and chat search (SCRIPT_API 62). Runs with the rest, or alone: test-api.sh files ----
+fj() { jq -nc "$@"; }                                          # fj [jq options] <filter>: a JSON line
+ferr() { check "$1" "$(jqa --arg c "$2" '.ok == false and .error.code == $c')"; }   # ferr <name> <error code>
+files_tests() {
+  local bad F="$HOME/projects/ftest" X="$WORK/outside" p i s c sha text U=$'caf\xc3\xa9' CP="$HOME/.claude/projects" G=20260102-030405-abcd G2=20260102-030405-dcba
+  echo "files + chats-search: runner"
+  for bad in "files-list" "files-list a b" "files-list ../x" "files-list a/b" "files-list -x" "files-read" "files-read ftest README.md" "files-write ftest --force" \
+    "files-write" "files-search ftest word" "files-search" "chats-search word" "chats-search --all" 'files-read ftest;id'; do
+    api "$bad" '{"path":""}'; ferr "runner refuses '$bad'" forbidden
+  done
+
+  mkdir -p "$F/src/deep" "$F/.git" "$F/node_modules/m" "$F/build" "$F/secrets" "$X/dir"
+  printf 'hello needle.* world\nsecond line\n' >"$F/README.md"
+  printf 'needleXX no regex\n' >"$F/src/a.txt"; printf 'one\ntwo needle.* two\n' >"$F/src/deep/b.txt"
+  for p in .git/config node_modules/m/i.js build/o.txt .env secrets/s.txt server.pem; do printf 'needle.* HIDDENWORD\n' >"$F/$p"; done
+  printf 'needle.* OUTSIDEWORD\n' >"$X/out.txt"; cp "$X/out.txt" "$X/dir/in.txt"
+  printf 'needle.*\0bin\n' >"$F/bin.dat"; printf 'latin \xe9 text\n' >"$F/latin.txt"
+  ln -s "$X/out.txt" "$F/link-out"; ln -s "$X/dir" "$F/dir-out"; ln -s ../../../../outside/dir "$F/src/rel-out"; ln -s README.md "$F/link-in"; ln -s src "$F/dir-in"
+  ln -s .git "$F/git-link"; ln -s .env "$F/env-link"; ln -s "$X" "$HOME/projects/plink"; ln -s nowhere "$F/broken"
+  mkfifo "$F/pipe"
+
+  echo "files-list"
+  api "files-list ftest" '{"path":""}'
+  check "the project folder: folders first, all fields" "$(jqt '.ok and .data.path == "" and .data.cut == false and (.data.entries | (map(.dir) | . == (sort | reverse)) and all(keys == ["dir","mtime","name","secret","size"]))
+    and (.data.entries[] | select(.name == "README.md") | .dir == false and .size == 33 and .mtime > 1000000000 and .secret == false)')"
+  check ".git isn't listed" "$(jqt '[.data.entries[] | select(.name == ".git")] == []')"
+  check "secret-looking names are flagged" "$(jqt '[.data.entries[] | select(.secret) | .name] | sort == [".env","env-link","secrets","server.pem"]')"
+  check "links out of the project show nothing about their target" "$(jqt '[.data.entries[] | select(.name == "link-out" or .name == "dir-out" or .name == "broken" or .name == "git-link")] | length == 4 and all(.dir == false and .size == 0)')"
+  [[ "$OUT" != *outside* ]]; check "...not its path either" $?
+  check "links inside the project look like their target" "$(jqt '(.data.entries[] | select(.name == "link-in") | .size == 33) and (.data.entries[] | select(.name == "dir-in") | .dir)')"
+  api "files-list ftest" '{"path":"src"}'; check "a subfolder" "$(jqt '.ok and .data.path == "src" and ([.data.entries[].name] == ["deep","a.txt","rel-out"])')"
+  api "files-list ftest" '{"path":"secrets"}'; check "files in a secret folder are flagged" "$(jqt '.ok and .data.entries[0].secret')"
+  for p in ".." "../ftest" "src/.." "src/../.." "/" "/etc" "$F" ".git" "src/../.git" "git-link" "dir-out" "src/rel-out" "." "src//deep"; do
+    api "files-list ftest" "$(fj --arg p "$p" '{path:$p}')"; ferr "files-list refuses '${p:0:30}'" forbidden
+  done
+  api "files-list ftest" '{"path":"README.md"}'; ferr "files-list of a file" invalid_name
+  api "files-list nope-x" '{"path":""}'; ferr "files-list of no project" invalid_name
+  api "files-list .." '{"path":""}'; ferr "files-list .." invalid_name
+  api "files-list plink" '{"path":""}'; ferr "a project folder that is itself a link" forbidden
+  for bad in '' 'x' '[]' '{}' '{"path":5}' '{"path":"a\u0000b"}'; do api "files-list ftest" "$bad"; ferr "bad input: '$bad'" bad_args; done
+  mkdir "$F/many"; (cd "$F/many" && seq -f 'f%g' 1 1005 | xargs touch && mkdir zdir)
+  api "files-list ftest" '{"path":"many"}'; check "1000 entries at most, folders kept" "$(jqt '.data.cut and (.data.entries | length) == 1000 and .data.entries[0].name == "zdir"')"
+  rm -rf "$F/many"
+
+  echo "files: odd names"
+  mkdir "$F/odd"
+  local -a odd=("-rf" "--help" "a b" $'new\nline' $'end\n' $' lead\ttab ' "q'\"\\\$(id)\`x" "*" "$U" "a=b")
+  for p in "${odd[@]}"; do printf 'odd needle.*\n' >"$F/odd/$p"; done
+  touch "$F/odd/"$'bad\xff'
+  api "files-list ftest" '{"path":"odd"}'
+  check "every odd name comes back exactly" "$(jqa --args '($ARGS.positional - [.data.entries[].name]) == [] and (.data.entries | length) == 11' "${odd[@]}")"
+  sha="$(sha256sum <"$F/odd/a b" | cut -d' ' -f1)"; c=0
+  for p in "${odd[@]}"; do
+    api "files-read ftest" "$(fj --arg p "odd/$p" '{path:$p}')"; [[ "$(jqt '.ok and .data.text == "odd needle.*\n"')" == 0 ]] || c=1
+    api "files-write ftest" "$(fj --arg p "odd/$p" --arg s "$sha" '{path:$p, sha:$s, text:"saved needle.*\n"}')"; [[ "$(jqt .ok)" == 0 && "$(cat "$F/odd/$p")" == "saved needle.*" ]] || c=1
+  done
+  check "...and can be read and saved" $c
+  api "files-search ftest" '{"q":"saved needle.*","kind":"text"}'
+  check "...and searched" "$(jqa --args '($ARGS.positional | map("odd/" + .)) - [.data.hits[].path] == [] and (.data.hits | length) == 10 and all(.data.hits[]; .line == 1)' "${odd[@]}")"
+  rm -rf "$F/odd"
+
+  echo "files-read"
+  api "files-read ftest" '{"path":"README.md"}'
+  check "path, size, sha and text" "$(jqa --arg s "$(sha256sum <"$F/README.md" | cut -d' ' -f1)" '.data == {path:"README.md", size:33, sha:$s, text:"hello needle.* world\nsecond line\n", binary:false, cut:false}')"
+  api "files-read ftest" '{"path":"link-in"}'; check "a link inside the project can be read" "$(jqt '.ok and .data.size == 33')"
+  api "files-read ftest" '{"path":"bin.dat"}'; check "a NUL makes it binary, without text" "$(jqt '.ok and .data.binary and .data.text == "" and .data.size == 13')"
+  api "files-read ftest" '{"path":"latin.txt"}'; check "text that isn't UTF-8 counts as binary (it couldn't be saved back)" "$(jqt '.ok and .data.binary and .data.text == ""')"
+  sha="$(sha256sum <"$X/out.txt" | cut -d' ' -f1)"
+  for p in "../ftest/README.md" "src/../README.md" "/etc/hostname" "$F/README.md" "link-out" "dir-out/in.txt" "dir-in/rel-out/in.txt" "src/rel-out/in.txt" ".git/config" "git-link/config" \
+    ".env" "env-link" "secrets/s.txt" "server.pem"; do
+    api "files-read ftest" "$(fj --arg p "$p" '{path:$p}')"; ferr "files-read refuses '${p:0:30}'" forbidden
+    [[ "$OUT" != *WORD* ]] || check "...without its text" 1
+    api "files-write ftest" "$(fj --arg p "$p" --arg s "$sha" '{path:$p, sha:$s, text:"pwned"}')"; ferr "files-write refuses '${p:0:30}'" forbidden
+  done
+  ! grep -rq pwned "$F" "$X"; check "...and nothing was written" $?
+  for p in pipe src broken missing.txt; do   # (opening the FIFO would hang right here)
+    api "files-read ftest" "$(fj --arg p "$p" '{path:$p}')"; ferr "files-read of $p" invalid_name
+    api "files-write ftest" "$(fj --arg p "$p" --arg s "$sha" '{path:$p, sha:$s, text:"x"}')"; ferr "files-write of $p" invalid_name
+  done
+  [[ ! -e "$F/missing.txt" ]]; check "files-write creates nothing" $?
+  # 524287 bytes of ASCII, then two-byte characters: the 512 KB cut falls inside one.
+  { head -c 524287 /dev/zero | tr '\0' a; printf '%s' "$U$U"; } >"$F/big.txt"; sed -i 's/caf//g' "$F/big.txt"
+  sha="$(sha256sum <"$F/big.txt" | cut -d' ' -f1)"
+  api "files-read ftest" '{"path":"big.txt"}'
+  check "over 512 KB: cut at a whole character, size and sha of the whole file" "$(jqa --arg s "$sha" '.ok and .data.cut and .data.binary == false and .data.size == 524291 and .data.sha == $s and (.data.text | length == 524287 and endswith("a"))')"
+  api "files-write ftest" "$(fj --arg s "$sha" '{path:"big.txt", sha:$s, text:"x"}')"; ferr "a cut file can't be saved" invalid_name
+
+  echo "files-write"
+  c=0; mkdir "$F/rt"
+  printf 'no newline' >"$F/rt/1"; printf 'crlf\r\nline\r\n\r\n' >"$F/rt/2"; : >"$F/rt/3"; printf '\n\n\n' >"$F/rt/4"
+  printf '\xef\xbb\xbfbom "q" \\ \x7f\x01\t\x1b[0m\n' >"$F/rt/5"
+  { printf a; for ((i = 0; i < 40000; i++)); do printf '\xc3\xa9\xe2\x82\xac'; done; } >"$F/rt/6"   # 200 KB, characters across every 64 KB boundary
+  cp -r "$F/rt" "$WORK/rt"
+  for i in 1 2 3 4 5 6; do
+    api "files-read ftest" "$(fj --arg p "rt/$i" '{path:$p}')"
+    [[ "$(jqt '.ok and (.data.binary or .data.cut | not)')" == 0 ]] && jq -j .data.text <<<"$OUT" | cmp -s - "$F/rt/$i" || { c=1; echo "       read $i"; }
+    text="$(jq -c '{path:.data.path, sha:.data.sha, text:.data.text}' <<<"$OUT")"
+    api "files-write ftest" "$text"
+    [[ "$(jqa --argjson o "$(jq -c '{path, sha}' <<<"$text")" '.ok and (.data | {path, sha}) == $o and (.data | keys) == ["path","sha","size"]')" == 0 ]] && cmp -s "$WORK/rt/$i" "$F/rt/$i" || { c=1; echo "       write $i"; }
+  done
+  check "text goes out and back byte for byte" $c
+  chmod 750 "$F/README.md"; sha="$(sha256sum <"$F/README.md" | cut -d' ' -f1)"
+  api "files-write ftest" "$(fj --arg s "$sha" '{path:"README.md", sha:$s, text:"new\r\ntext"}')"
+  check "saved: new size and sha" "$(jqa --arg s "$(printf 'new\r\ntext' | sha256sum | cut -d' ' -f1)" '.data == {path:"README.md", size:9, sha:$s}')"
+  [[ "$(stat -c %a "$F/README.md")" == 750 ]] && printf 'new\r\ntext' | cmp -s - "$F/README.md"; check "...the file has it, mode kept" $?
+  api "files-write ftest" "$(fj --arg s "$sha" '{path:"README.md", sha:$s, text:"late"}')"; ferr "an old sha is refused" changed
+  printf 'new\r\ntext' | cmp -s - "$F/README.md"; check "...and the file is untouched" $?
+  sha="$(sha256sum <"$F/README.md" | cut -d' ' -f1)"
+  for p in link-in dir-in/a.txt; do
+    api "files-write ftest" "$(fj --arg p "$p" --arg s "$(sha256sum <"$F/$p" | cut -d' ' -f1)" '{path:$p, sha:$s, text:"via link"}')"; ferr "never through a link, even inside: $p" forbidden
+  done
+  [[ -L "$F/link-in" && -L "$F/dir-in" ]] && ! grep -rq "via link" "$F"; check "...links and targets untouched" $?
+  api "files-write ftest" "$(fj --arg s "$(sha256sum <"$F/bin.dat" | cut -d' ' -f1)" '{path:"bin.dat", sha:$s, text:"x"}')"; ferr "a binary file can't be saved" invalid_name
+  api "files-write ftest" "$(fj --arg s "$sha" '{path:"README.md", sha:$s, text:"a\u0000b"}')"; ferr "no NUL in the text" bad_args
+  api "files-write ftest" "$(fj --arg s "$sha" '{path:"README.md", sha:$s, text:("x" * 524289)}')"; ferr "text over 512 KB" invalid_name
+  api "files-write ftest" "$(fj --arg s "$sha" '{path:"README.md", sha:$s, text:("\u0001" * 524288)}')"; check "exactly 512 KB fits, even when all of it is escaped" "$(jqt '.ok and .data.size == 524288')"
+  api "files-write ftest" '{"path":"README.md","sha":"x","text":"x"}'; ferr "a malformed sha" bad_args
+  api "files-write ftest" "$(fj --arg s "$sha" '{path:"README.md", sha:$s}')"; ferr "no text" bad_args
+  chmod 555 "$F/rt"
+  if [[ ! -w "$F/rt" ]]; then
+    api "files-write ftest" "$(fj --arg s "$(sha256sum <"$F/rt/1" | cut -d' ' -f1)" '{path:"rt/1", sha:$s, text:"x"}')"; ferr "a folder the server can't write in" forbidden
+  fi
+  chmod 755 "$F/rt"; chmod 444 "$F/rt/1"
+  if [[ ! -w "$F/rt/1" ]]; then
+    api "files-write ftest" "$(fj --arg s "$(sha256sum <"$F/rt/1" | cut -d' ' -f1)" '{path:"rt/1", sha:$s, text:"x"}')"; ferr "a read-only file" forbidden
+  fi
+  [[ -z "$(find "$F" -name '.clauderc-save*')" ]]; check "no temp file is left behind" $?
+  rm -rf "$F/rt" "$F/big.txt"
+
+  echo "files-search"
+  printf 'hello needle.* world\n%s\n' "$U" >"$F/README.md"; { head -c 400 /dev/zero | tr '\0' x; printf ' needle.* tail\n'; } >"$F/src/long.txt"
+  api "files-search ftest" '{"q":"needle.*","kind":"text"}'
+  check "literal text, with line numbers" "$(jqt '.ok and .data.cut == false and ([.data.hits[] | [.path, .line]] == [["README.md",1],["src/deep/b.txt",2],["src/long.txt",1]]) and .data.hits[1].text == "two needle.* two"')"
+  check "...a long line is cut around the match" "$(jqt '.data.hits[2].text | contains("needle.*") and length < 230')"
+  [[ "$OUT" != *WORD* ]]; check "...nothing from .git, node_modules, build, secret, binary or linked files" $?
+  api "files-search ftest" "$(fj --arg q "$U" '{q:$q, kind:"text"}')"; check "non-ASCII text" "$(jqt '[.data.hits[] | [.path, .line]] == [["README.md",2]]')"
+  api "files-search ftest" '{"q":"-e","kind":"text"}'; check "a search that looks like an option" "$(jqt '.ok and .data.hits == []')"
+  api "files-search ftest" '{"q":".txt","kind":"name"}'; check "names" "$(jqt '.ok and ([.data.hits[] | [.path, .line, .text]] == [["latin.txt",0,""],["src/a.txt",0,""],["src/deep/b.txt",0,""],["src/long.txt",0,""]])')"
+  for p in .env server.pem s.txt config link-out pipe '*'; do
+    api "files-search ftest" "$(fj --arg p "$p" '{q:$p, kind:"name"}')"; check "no name hit for '$p'" "$(jqt '.ok and .data.hits == []')"
+  done
+  seq -f 'capword %g' 1 300 >"$F/src/many.txt"
+  api "files-search ftest" '{"q":"capword","kind":"text"}'; check "200 hits at most" "$(jqt '.data.cut and (.data.hits | length) == 200')"
+  mkdir "$F/nm"; (cd "$F/nm" && seq -f 'capname%g' 1 201 | xargs touch)
+  api "files-search ftest" '{"q":"capname","kind":"name"}'; check "...for names too" "$(jqt '.data.cut and (.data.hits | length) == 200')"
+  for bad in '{"q":"","kind":"text"}' '{"q":"a\nb","kind":"text"}' '{"q":"a"}' '{"q":"a","kind":"x"}' "$(fj '{q:("x" * 201), kind:"text"}')"; do api "files-search ftest" "$bad"; ferr "bad search: ${bad:0:30}" bad_args; done
+
+  echo "chats-search"
+  mkdir -p "$WORK/cs/one" "$WORK/cs/old" "$HOME/Chat/$G" "$HOME/Chat/$G2"
+  for s in one old; do mkdir -p "$CP/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$WORK/cs/$s")"; done
+  for s in $G $G2; do mkdir -p "$CP/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$HOME/Chat/$s")"; done
+  tmux new-session -d -s csone -x 200 -y 40 -c "$WORK/cs/one" "cat # claude"; sleep 0.5
+  um() { jq -nc --arg t "$1" --arg ts "$2" --argjson x "${3:-{\}}" '{type:"user", uuid:"u", timestamp:$ts, message:{role:"user", content:$t}} + $x'; }
+  { um "Where is the Zebra(1) \"quoted\" part? $U" 2026-10-01T10:00:00Z
+    jq -nc '{type:"assistant", timestamp:"2026-10-01T10:00:01Z", message:{role:"assistant", content:[{type:"thinking", thinking:"zebra(1) THINKWORD"}, {type:"text", text:(("é " * 100) + "the zebra(1) is here\nnext")},
+      {type:"tool_use", id:"t", name:"Bash", input:{command:"echo zebra(1) TOOLINWORD"}}]}}'
+    jq -nc '{type:"user", timestamp:"2026-10-01T10:00:02Z", toolUseResult:{stdout:"zebra(1) TOOLOUTWORD"}, message:{role:"user", content:[{type:"tool_result", tool_use_id:"t", content:"zebra(1) TOOLOUTWORD"}]}}'
+    um "<bash-stdout>zebra(1) TOOLOUTWORD</bash-stdout><bash-stderr></bash-stderr>" 2026-10-01T10:00:03Z
+    um "zebra(1) SIDEWORD" 2026-10-01T10:00:04Z '{"isSidechain":true}'
+    um "zebra(1) SUMMARYWORD" 2026-10-01T10:00:04Z '{"isCompactSummary":true}'
+    um "zebra(1) METAWORD" 2026-10-01T10:00:04Z '{"isMeta":true}'
+    echo '{"broken zebra(1)'
+    jq -nc '{type:"attachment", timestamp:"2026-10-01T10:00:05Z", attachment:{type:"queued_command", prompt:"queued ZEBRA(1)"}}'
+    for i in 1 2 3 4 5; do um "manyhits $i" "2026-10-01T11:00:0${i}Z"; done
+  } >"$CP/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$WORK/cs/one")/aaaaaaaa-0000-0000-0000-000000000001.jsonl"
+  um "zebra(1) STOPPEDWORD" 2026-10-01T12:00:00Z >"$CP/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$WORK/cs/old")/aaaaaaaa-0000-0000-0000-000000000002.jsonl"
+  um "general zebra(1) chat" 2026-10-01T09:00:00Z >"$CP/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$HOME/Chat/$G")/aaaaaaaa-0000-0000-0000-000000000003.jsonl"
+  { um "manyhits general" 2026-10-01T13:00:00Z; um "$U latte" 2026-10-01T13:00:01Z; } >"$CP/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$HOME/Chat/$G2")/aaaaaaaa-0000-0000-0000-000000000004.jsonl"
+  api "chats-search" '{"q":"zebra(1)"}'
+  check "code and general chats, newest first, any case, literal" "$(jqa --arg g "$G" '.ok and .data.cut == false and ([.data.hits[] | [.session, .general, .role]] == [["csone",null,"user"],["csone",null,"assistant"],["csone",null,"user"],["",$g,"user"]])')"
+  check "...with title, time and a short snippet around the match" "$(jqt '(.data.hits[3] | .title == "general zebra(1) chat" and .ts == "2026-10-01T09:00:00Z") and .data.hits[0].title == "csone" and (.data.hits[1].snippet | length < 230 and contains("the zebra(1) is here next") and startswith("…"))')"
+  [[ "$OUT" != *WORD* ]]; check "...never tool input or output, thinking, subagents, notes, summaries or chats that aren't open" $?
+  api "chats-search" '{"q":"zebra.1."}'; check "a pattern isn't a pattern here" "$(jqt '.ok and .data.hits == []')"
+  api "chats-search" '{"q":"(1) \"quoted\""}'; check "quotes in a search" "$(jqt '.data.hits | length == 1')"
+  api "chats-search" "$(fj --arg q $'CAF\xc3\x89' '{q:$q}')"; check "any case beyond ASCII too" "$(jqt '.data.hits | length == 2')"
+  api "chats-search" '{"q":"manyhits"}'; check "3 per conversation, the newest, then cut" "$(jqt '.data.cut and ([.data.hits[].snippet] == ["manyhits general","manyhits 5","manyhits 4","manyhits 3"])')"
+  for ((i = 0; i < 20; i++)); do
+    p="20260103-0000$(printf %02d $i)-aaaa"; mkdir -p "$HOME/Chat/$p" "$CP/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$HOME/Chat/$p")"
+    for c in 1 2 3; do um "capchat $c" "2026-10-02T10:$(printf %02d $i):0${c}Z"; done >"$CP/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$HOME/Chat/$p")/aaaaaaaa-0000-0000-0000-000000000005.jsonl"
+  done
+  api "chats-search" '{"q":"capchat"}'; check "50 hits at most" "$(jqt '.data.cut and (.data.hits | length) == 50 and .data.hits[0].ts == "2026-10-02T10:19:03Z"')"
+  text="$(jq -c '[.data.hits[]]' <<<"$OUT")"; api "chats-search" '{"q":"zebra(1)"}'; text="$(jq -c --argjson a "$text" '$a + .data.hits' <<<"$OUT")"
+  api "sessions"; c="$(jq -c '[.data.sessions[].name]' <<<"$OUT")"; api "general-list"
+  check "every hit's session or general chat exists" "$(jqa --argjson h "$text" --argjson s "$c" '[.data.chats[].id] as $g | ($h | length) == 54 and all($h[]; if .general then (.general | IN($g[])) else (.session | IN($s[])) end)')"
+  for bad in '{"q":"a"}' '{}' "$(fj '{q:("x" * 201)}')" '{"q":"ab\ncd"}'; do api "chats-search" "$bad"; ferr "bad search: ${bad:0:30}" bad_args; done
+  ! grep -rqE 'README|needle|zebra|capchat' "$HOME/.local/state/claude-launcher/"; check "no path, search or text in the logs" $?
+  tmux kill-session -t =csone 2>/dev/null
+  rm -rf "$F" "$X" "$HOME/projects/plink" "$WORK/cs" "$WORK/rt" "$HOME/Chat/$G" "$HOME/Chat/$G2" "$HOME"/Chat/20260103-0000??-aaaa
+}
+if [[ "${1:-}" == files ]]; then
+  files_tests
+  echo; echo "$pass passed, $failn failed"
+  ((failn == 0)); exit
+fi
+
 echo "runner allowlist"
 for bad in "" "bash" "status; bash" 'status $(id)' "status && id" "rm -rf /" "start ../etc" \
   "start a b" "repos --all" "open not-a-repo" "open a/b --evil" "new x --owner" \
@@ -70,6 +265,93 @@ done
 [[ -s "$HOME/.local/state/claude-launcher/api.log" ]]; check "audit log written" $?
 api "ghp_SECRETTOKENVALUE123456"
 grep -q SECRETTOKEN "$HOME/.local/state/claude-launcher/api.log"; [[ $? -ne 0 ]]; check "unknown first word not logged" $?
+
+echo "web preview (SCRIPT_API 62)"
+for bad in "preview-ports x" "preview-connect" "preview-connect 80" "preview-connect 1023" "preview-connect 65536" "preview-connect 99999" \
+  "preview-connect 05173" "preview-connect abc" "preview-connect -3000" "preview-connect 3000 4000" "preview-connect 3000;id" "preview-connect localhost:3000"; do
+  api "$bad"; check "forbidden: '$bad'" "$(jqt '.ok==false and .error.code=="forbidden"')"
+done
+OUT="$("$HOME/bin/claude-setup.sh" --api preview-connect 80 </dev/null 2>/dev/null)"
+check "the server script refuses a low port itself too" "$(jqt '.error.code=="bad_args"')"
+# A listener on a free port. echo = read to EOF, then send it all back; early = answer and close; hold = stay silent.
+cat >"$WORK/listen.py" <<'PY'
+import os, socket, sys, threading
+address, mode, port_file = sys.argv[1:]
+s = socket.socket(socket.AF_INET6 if ":" in address else socket.AF_INET)
+s.bind((address, 0))
+s.listen(20)
+with open(port_file + ".tmp", "w") as f:
+    f.write(str(s.getsockname()[1]))
+os.rename(port_file + ".tmp", port_file)
+
+def serve(c):
+    data = []
+    if mode == "early":
+        c.sendall(b"bye\0")
+    else:
+        while True:
+            block = c.recv(65536)
+            if not block:
+                break
+            data.append(block)
+    if mode == "echo":
+        c.sendall(b"".join(data))
+    c.close()
+
+while True:
+    threading.Thread(target=serve, args=(s.accept()[0],), daemon=True).start()
+PY
+PVPIDS=()
+pvlisten() { # pvlisten <folder> <address> <mode>; sets PORT
+  rm -f "$WORK/pvport"
+  ( cd "$1" && exec python3 "$WORK/listen.py" "$2" "$3" "$WORK/pvport" ) >/dev/null 2>&1 &
+  PVPIDS+=("$!")
+  for _ in {1..200}; do [[ -s "$WORK/pvport" ]] && break; sleep 0.1; done
+  PORT="$(cat "$WORK/pvport" 2>/dev/null)"
+}
+pvconnect() { SSH_ORIGINAL_COMMAND="preview-connect $1" timeout 30 "$HOME/bin/claude-launcher-api"; }
+mkdir -p "$HOME/projects/pv-app/web" "$WORK/pv-outside" "$HOME/projects-other"
+ln -s "$WORK/pv-outside" "$HOME/projects/pv-link"
+pvlisten "$HOME/projects/pv-app/web" 127.0.0.1 echo; PVE=$PORT
+pvlisten "$HOME/projects/pv-app" 0.0.0.0 early; PVY=$PORT
+pvlisten "$HOME/projects/pv-app" 127.0.0.1 hold; PVH=$PORT
+pvlisten "$WORK/pv-outside" 127.0.0.1 echo; PVO=$PORT
+pvlisten "$HOME/projects/pv-link" 127.0.0.1 echo; PVL=$PORT
+pvlisten "$HOME/projects-other" 127.0.0.1 echo; PVN=$PORT
+pvlisten "$HOME/projects" 127.0.0.1 echo; PVR=$PORT
+api "preview-ports"
+check "preview-ports lists a project's listener with its process and project" "$(jqa --argjson p "$PVE" '.ok and any(.data.ports[]; .port==$p and .project=="pv-app" and (.process|startswith("python")))')"
+check "...and one on any address" "$(jqa --argjson p "$PVY" 'any(.data.ports[]; .port==$p)')"
+check "...not one from outside, through a link, in a sibling folder or in the projects folder itself" \
+  "$(jqa --argjson b "[$PVO,$PVL,$PVN,$PVR]" '.ok and all(.data.ports[]; .port as $x | $b | index($x) == null)')"
+for p in "$PVO" "$PVL" "$PVN" "$PVR"; do
+  OUT="$(printf 'GET / HTTP/1.1\r\n\r\n' | pvconnect "$p")"
+  check "preview-connect refuses a listener outside a project" "$(jqt '.ok==false and .error.code=="forbidden"')"
+done
+{ printf 'a\0b\r\n\377\0'; head -c 5000000 /dev/urandom; printf '\0'; } >"$WORK/pv.in"
+pvconnect "$PVE" <"$WORK/pv.in" >"$WORK/pv.out"; OUT="$(stat -c %s "$WORK/pv.out")"
+cmp -s "$WORK/pv.in" "$WORK/pv.out"; check "5 MB with NUL bytes comes back intact after a half-close" $?
+pvconnect "$PVE" <"$WORK/pv.in" | { sleep 2; cat; } >"$WORK/pv.out"; OUT="$(stat -c %s "$WORK/pv.out")"
+cmp -s "$WORK/pv.in" "$WORK/pv.out"; check "...and to a slow reader" $?
+# fd 8: a client that never closes its side; fd 7: its reading end, closed below to make it go away without a word.
+mkfifo "$WORK/pv.fifo" "$WORK/pv.fifo2"; exec 8<>"$WORK/pv.fifo" 7<>"$WORK/pv.fifo2"
+pvconnect "$PVY" <&8 >"$WORK/pv.out" 7>&-; PVRC=$?; OUT="exit $PVRC, $(od -An -tx1 "$WORK/pv.out")"
+[[ $PVRC -eq 0 && "$(od -An -tx1 "$WORK/pv.out" | tr -d ' \n')" == 62796500 ]]; check "it ends when the dev server closes, with the client still open" $?
+pvpumps() { grep -lsxz -- "$HOME/project[s]" /proc/[0-9]*/cmdline; }   # an argument that is the projects folder ([s]: not this grep)
+pvconnect "$PVH" <&8 >"$WORK/pv.fifo2" 7>&- 8>&- &
+for _ in {1..80}; do [[ -n "$(pvpumps)" ]] && break; sleep 0.2; done
+sleep 1; OUT="$(pvpumps)"; [[ -n "$OUT" ]]; check "a silent connection stays up" $?
+exec 7>&-
+for _ in {1..40}; do [[ -z "$(pvpumps)" ]] && break; sleep 0.2; done
+OUT="$(pvpumps)"; [[ -z "$OUT" ]]; check "no process is left once the client has gone" $?
+exec 8>&-
+if python3 -c 'import socket; socket.socket(socket.AF_INET6).bind(("::1", 0))' 2>/dev/null; then
+  pvlisten "$HOME/projects/pv-app" ::1 echo
+  OUT="$(printf 'six' | pvconnect "$PORT")"; [[ "$OUT" == six ]]; check "a listener on ::1 only works" $?
+fi
+kill "${PVPIDS[@]}" 2>/dev/null; wait "${PVPIDS[@]}" 2>/dev/null
+OUT="$(pvconnect "$PVE" </dev/null)"; check "a stopped dev server is refused" "$(jqt '.error.code=="forbidden"')"
+rm -rf "$HOME/projects" "$HOME/projects-other"   # (still the test's own empty home)
 
 echo "status"
 api "status"
@@ -2486,6 +2768,97 @@ api "status"; check "push hooks are added once" "$(jq -e '(.hooks.Notification |
 rm -f "$HOME/.config/claude-launcher/push.json" "$HOME/.config/claude-launcher/fcm-key.json"
 OUT="$(python3 "$HERE/test-push.py" 2>&1)"; check "claude-push against a fake Google" $?
 
+echo "briefing: runner"
+for bad in "briefing x" "briefing --seen x" "briefing-schedule 07:05 America/Chicago" "briefing-schedule 7:00 UTC" "briefing-schedule 24:00 UTC" \
+  "briefing-schedule 07:00 ../etc" "briefing-schedule 07:00 UTC x" "briefing-schedule off UTC" "briefing-schedule America/Chicago" "briefing-schedule --off" \
+  "progress-push x" "progress-push on off"; do
+  api "$bad"; check "forbidden: '$bad'" "$(jqt '.ok==false and .error.code=="forbidden"')"
+done
+
+echo "briefing: counts"
+CFGD="$HOME/.config/claude-launcher"; BRD="$CFGD/briefing"; BP="$HOME/projects"
+export CLAUDERC_NOW; CLAUDERC_NOW=$(date +%s); BT=$CLAUDERC_NOW
+rm -rf "$CFGD/inbox" "$BRD"; mkdir -p "$CFGD/queue" "$CFGD/usage-cache"
+BRTOK=0; [[ -f "$STUB_STATE/gh_token" ]] || { BRTOK=1; echo ghp_x >"$STUB_STATE/gh_token"; }
+blog() { printf '%s\t%s\t%s\t\n' "$(date -u -d "@$((BT - $1))" +%Y-%m-%dT%H:%M:%SZ)" "$2" "$3"; }
+{ blog 90000 qa "done"; } >"$CFGD/queue/log.1"
+{ blog 7200 qa "done"; blog 7000 qa "done"; blog 6900 qb "done"; blog 6800 qb question; echo "not a log line"; blog 6000 - limited; blog 3600 - resumed; } >"$CFGD/queue/log"
+jq -nc --argjson t "$BT" '{ts:$t, retry_until:0, five:42, seven:61, five_resets:"2027-01-01T00:00:00Z", seven_resets:null}' >"$CFGD/usage-cache/_main.json"
+git init -q -b main "$BP/brief-a"; git -C "$BP/brief-a" remote add origin https://github.com/demo-user/brief-a.git
+bcommit() { GIT_COMMITTER_DATE="@$((BT - $1)) +0000" git -C "$BP/brief-a" commit -q --allow-empty -m "$2"; }
+bcommit 200000 "old one"; bcommit 5000 "first"; git -C "$BP/brief-a" checkout -q -b side; bcommit 4000 "$(printf 'x%.0s' {1..100})"; git -C "$BP/brief-a" checkout -q main
+mkdir -p "$BP/brief-broken/.git"; echo junk >"$BP/brief-broken/.git/HEAD"
+echo '[{"number":1,"title":"T","headRefOid":"a","isDraft":false,"mergeable":"MERGEABLE","isCrossRepository":false,"baseRefName":"main","updatedAt":"2026-11-20T10:00:00Z","statusCheckRollup":[{"__typename":"CheckRun","conclusion":"SUCCESS"}]}]' >"$STUB_STATE/gh-prs-demo-user_brief-a.json"
+echo '[{"databaseId":5,"workflowName":"build","status":"completed","conclusion":"failure","headSha":"x","createdAt":"2026-11-20T12:00:00Z"}]' >"$STUB_STATE/gh-runs-demo-user_brief-a.json"
+api "briefing"
+check "briefing: contract fields" "$(jqt '.ok and (.data | keys) == ["headline","health","inbox_count","now","queue","repos","sessions","since","usage"] and (.data.sessions | keys) == ["idle","total","waiting","working"] and (.data.health | keys) == ["disk_free_pct","drive_backup_age_days","knowledge_age_days","load1","logins_failed","scripts_ok","uptime_days"]')"
+check "...since is a day ago the first time" "$(jqt '.data.now == '"$BT"' and .data.since == '"$((BT - 86400))")"
+check "...queue counts from the log (older and broken lines left out)" "$(jqt '.data.queue | (.done == 3 and .questions == 1 and .limited_min == 40 and .per_chat == [{session:"qa",done:2},{session:"qb",done:1}])')"
+check "...repo: commits of every local branch, short subjects, build, PRs" "$(jqt '.data.repos[] | select(.repo == "demo-user/brief-a") | .commits == 2 and .subjects == [("x" * 80), "first"] and .build == "red" and .prs_ready == 1')"
+check "...a broken repo doesn't fail it" "$(jqt '[.data.repos[] | select(.repo == "brief-broken")] == []')"
+check "...usage from the cache" "$(jqt '.data.usage == {five:42, seven:61, five_resets:"2027-01-01T00:00:00Z", seven_resets:null}')"
+check "...numbers in health, inbox count" "$(jqt '(.data.health | (.disk_free_pct | type) == "number" and (.load1 | type) == "number" and (.uptime_days | type) == "number" and (.logins_failed | type) == "array") and .data.inbox_count >= 2')"
+check "...headline, with the waiting chats" "$(jqt '.data | (.sessions.waiting) as $w | .headline == ("3 tasks done · 1 question" + (if $w == 0 then "" elif $w == 1 then " · 1 chat waiting" else " · \($w) chats waiting" end) + " · 1 PR to merge · 1 build failed")')"
+api "briefing --seen"; check "briefing --seen answers {seen}" "$(jqt '.ok and .data == {seen:'"$BT"'}')"
+[[ "$(stat -c %a "$BRD")" == 700 && "$(stat -c %a "$BRD/last")" == 600 ]]; check "...state is private" $?
+echo broken >"$CFGD/usage-cache/_main.json"; mv "$STUB_STATE/gh_token" "$WORK/gh_token.br"; rm -rf "$CFGD/inbox"
+CLAUDERC_NOW=$((BT + 60)); api "briefing"
+check "after --seen it starts there: nothing new" "$(jqt '.data.since == '"$BT"' and .data.queue.done == 0 and .data.queue.limited_min == 0 and [.data.repos[] | select(.commits > 0)] == []')"
+check "gh signed out and a broken usage cache (fetched again or left empty) don't fail the rest" "$(jqt '.ok and (.data.usage | keys) == ["five","five_resets","seven","seven_resets"] and (.data.health.logins_failed | index("github")) != null and .data.sessions.total >= 0')"
+mv "$WORK/gh_token.br" "$STUB_STATE/gh_token"
+
+echo "briefing: schedule and tick"
+cp "$HOME/.local/bin/claude-push" "$WORK/claude-push.br"
+printf '#!/bin/sh\nprintf "%%s " "$*" >>"%s/br-push"; cat >>"%s/br-push"; echo "{\\"sent\\":$(cat "%s/br-sent")}"\n' "$WORK" "$WORK" "$WORK" >"$HOME/.local/bin/claude-push"
+echo 1 >"$WORK/br-sent"; : >"$WORK/br-push"
+echo "0 1 * * * echo mine" >"$STUB_STATE/crontab"
+BDAY="$(TZ=America/Chicago date -d "@$((BT + 86400))" +%F)"
+bat() { CLAUDERC_NOW="$(TZ=America/Chicago date -d "$(date -d "$BDAY +$1 day" +%F) $2" +%s)"; }   # <days after BDAY> <HH:MM in Chicago>
+btick() { bat "$1" "$2"; "$HOME/bin/claude-setup.sh" --briefing-tick >/dev/null 2>&1; }
+bn() { [[ "$(wc -l <"$WORK/br-push")" == "$1" ]]; }   # pushes so far
+bat 0 06:00
+api "briefing-schedule"; check "schedule: off at first" "$(jqt '.ok and .data == {time:null, tz:null}')"
+api "briefing-schedule 07:00 America/Nowhere"; check "schedule: unknown zone refused" "$(jqt '.ok==false and .error.code=="invalid_name"')"
+! grep -q clauderc-briefing "$STUB_STATE/crontab"; check "...no crontab line" $?
+api "briefing-schedule 07:00 America/Chicago"; check "schedule: set" "$(jqt '.ok and .data == {time:"07:00", tz:"America/Chicago"}')"
+api "briefing-schedule 07:15"; check "schedule: a new time keeps the zone" "$(jqt '.data == {time:"07:15", tz:"America/Chicago"}')"
+api "briefing-schedule"; check "schedule: read back" "$(jqt '.data == {time:"07:15", tz:"America/Chicago"}')"
+[[ "$(grep -c '# clauderc-briefing$' "$STUB_STATE/crontab")" == 1 ]] && grep -qxF "*/5 * * * * '$HOME/bin/claude-setup.sh' --briefing-tick >/dev/null 2>&1 # clauderc-briefing" "$STUB_STATE/crontab" && grep -qxF "0 1 * * * echo mine" "$STUB_STATE/crontab"
+check "schedule: exactly one crontab line, others kept" $?
+btick 0 07:10; bn 0; check "tick: nothing before the time" $?
+btick 0 07:15; bn 1; check "tick: one push at the time (in the chosen zone)" $?
+[[ "$(cut -d' ' -f1 "$WORK/br-push")" == --briefing ]] && cut -d' ' -f2- "$WORK/br-push" | jq -e 'keys == ["body","title"] and .title == "Morning briefing" and (.body | length > 0)' >/dev/null; check "...title and headline on stdin" $?
+btick 0 07:20; btick 0 23:55; btick 1 07:10; bn 1; check "tick: once per local day" $?
+btick 1 11:00; bn 2; check "tick: a missed time goes out later the same day" $?
+echo 0 >"$WORK/br-sent"; btick 2 07:15; btick 2 07:20; bn 4; check "tick: a push no phone took is tried again" $?
+echo 1 >"$WORK/br-sent"; btick 2 07:25; btick 2 07:30; bn 5; check "...until one takes it" $?
+echo 0 >"$WORK/br-sent"; for m in 15 20 25 30 35 40 45 50; do btick 3 "07:$m"; done; bn 11; check "...at most 6 times a day" $?
+echo 1 >"$WORK/br-sent"; rm -f "$BRD/sent"; bat 3 12:00; api "briefing-schedule 07:00 America/Chicago"
+btick 3 12:05; bn 11; check "a time already past today starts tomorrow" $?
+btick 4 07:00; bn 12; check "...and does push then" $?
+api "briefing-schedule off"; check "schedule: off" "$(jqt '.ok and .data == {time:null, tz:null}')"
+[[ "$(cat "$STUB_STATE/crontab")" == "0 1 * * * echo mine" ]]; check "...removes only our crontab line" $?
+btick 5 09:00; bn 12; check "...and a leftover tick sends nothing" $?
+cp "$WORK/claude-push.br" "$HOME/.local/bin/claude-push"; chmod +x "$HOME/.local/bin/claude-push"
+rm -rf "$BP/brief-a" "$BP/brief-broken" "$BRD" "$CFGD/inbox" "$CFGD/usage-cache/_main.json" "$CFGD/queue/log" "$CFGD/queue/log.1" "$STUB_STATE"/gh-*-demo-user_brief-a.json "$STUB_STATE/gh-calls" "$STUB_STATE/crontab"
+((BRTOK == 0)) || rm -f "$STUB_STATE/gh_token"
+unset CLAUDERC_NOW
+
+echo "live progress switch and hooks"
+CS="$HOME/.claude/settings.json"; mkdir -p "$HOME/.claude"; [[ ! -f "$CS" ]] || cp "$CS" "$WORK/settings.br"
+echo '{"project_id":"p"}' >"$CFGD/push.json"
+echo '{"theme":"dark","hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"mine.sh"}]}],"PreToolUse":[{"hooks":[{"type":"command","command":"other.sh"}]}]}}' >"$CS"
+api "progress-push"; check "progress-push: off by default" "$(jqt '.ok and .data == {on:false}')"
+api "progress-push on"; check "progress-push on" "$(jqt '.ok and .data == {on:true}')"
+jq -e '.theme == "dark" and .hooks.PreToolUse == [{hooks:[{type:"command",command:"other.sh"}]}] and .hooks.PostToolUse[0] == {matcher:"Bash",hooks:[{type:"command",command:"mine.sh"}]}
+  and (.hooks.PostToolUse | length) == 2 and .hooks.PostToolUse[1].matcher == "TodoWrite" and (.hooks.PostToolUse[1].hooks[0].command | endswith("/claude-push"))
+  and (.hooks.UserPromptSubmit | length) == 1 and (.hooks.UserPromptSubmit[0] | has("matcher") | not) and (.hooks.Stop | length) == 1 and (.hooks.Notification | length) == 1' "$CS" >/dev/null 2>&1
+check "hooks added next to the owner's own" $?
+cp "$CS" "$WORK/settings.once"; api "progress-push on"; cmp -s "$CS" "$WORK/settings.once"; check "...once" $?
+api "progress-push off"; check "progress-push off" "$(jqt '.ok and .data == {on:false}')"
+api "progress-push"; check "...stays off" "$(jqt '.data == {on:false}')"
+rm -rf "$CFGD/push.json" "$CFGD/push-progress"; [[ ! -f "$WORK/settings.br" ]] || cp "$WORK/settings.br" "$CS"
+
 echo "migrate"
 # Earlier tests run install.sh against this HOME, which installs the REAL claude-backup over the stub: put the stub back.
 cp "$HERE/stubs/claude-backup" "$HOME/.local/bin/claude-backup"; chmod +x "$HOME/.local/bin/claude-backup"
@@ -3485,6 +3858,8 @@ echo "copy: migrate is unchanged next to copy"
 api "migrate-keygen"; check "migrate-keygen still works with the shared helpers" "$(jqt '.ok and (.data.public_key | test(" clauderc-migrate$"))')"
 sed -i '/^ALLOW_RUN=1$/d' "$HOME/.config/claude-launcher/config"
 rm -f "$HOME/.local/bin/ssh" "$STUB_STATE/client-ip"
+
+files_tests
 
 echo "team MCP server"
 OUT="$(python3 "$HERE/test-team.py" 2>&1)"; check "clauderc-team MCP self-check" $?
