@@ -385,6 +385,7 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, firstRun: Boolean) {
                             Switch(checked = cats.done, onCheckedChange = { vm.push.setCategory("done", it) })
                         }
                     }
+                    if (s.notify && pushReady && apiLevel >= life.mygig.clauderc.api.TOOLS_MIN_SCRIPT_API) BriefingSettings(vm)
                     if (s.notify && pushReady) OutlinedButton(onClick = { vm.push.pushTest() }) { Text("Send a test push (from the server)") }
                     if (s.notify) OutlinedButton(onClick = { pushDialog = true }) { Text(if (pushReady) "Change instant-alert key" else "Set up instant alerts") }
                 }

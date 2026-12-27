@@ -95,7 +95,10 @@ import life.mygig.clauderc.data.ThemeMode
 import life.mygig.clauderc.api.Catalog
 import life.mygig.clauderc.ui.screens.AddServiceDialog
 import life.mygig.clauderc.ui.screens.TokenServiceDialog
+import life.mygig.clauderc.ui.screens.BriefingScreen
 import life.mygig.clauderc.ui.screens.ChatScreen
+import life.mygig.clauderc.ui.screens.ChatsSearchScreen
+import life.mygig.clauderc.ui.screens.FilesScreen
 import life.mygig.clauderc.ui.screens.ShareTarget
 import life.mygig.clauderc.ui.screens.ClaudeScreen
 import life.mygig.clauderc.ui.screens.ConnectionsScreen
@@ -111,6 +114,7 @@ import life.mygig.clauderc.ui.screens.LoginDialog
 import life.mygig.clauderc.ui.screens.CopyScreen
 import life.mygig.clauderc.ui.screens.MigrateScreen
 import life.mygig.clauderc.ui.screens.NewProjectScreen
+import life.mygig.clauderc.ui.screens.PreviewScreen
 import life.mygig.clauderc.ui.screens.ProjectsScreen
 import life.mygig.clauderc.ui.screens.SessionsScreen
 import life.mygig.clauderc.ui.screens.SettingsScreen
@@ -416,7 +420,11 @@ fun AppRoot(vm: MainViewModel, lock: AppLock) {
             if (showRun) RunScreen(vm)
             if (showMigrate) MigrateScreen(vm)
             if (showCopy) CopyScreen(vm)
+            FilesScreen(vm)
+            ChatsSearchScreen(vm)   // before the chat: a hit's chat opens over the results
+            BriefingScreen(vm)
             chatSession?.let { ChatScreen(vm, it) }
+            PreviewScreen(vm)
             ShareTarget(vm)
             clusterOffer?.let { o ->
                 AlertDialog(

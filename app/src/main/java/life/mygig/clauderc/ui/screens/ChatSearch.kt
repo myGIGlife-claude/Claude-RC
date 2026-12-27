@@ -51,7 +51,7 @@ fun conversationText(messages: List<ChatMessage>): String = messages.mapNotNull 
 @Composable
 fun ChatSearchBar(query: String, onQuery: (String) -> Unit, count: Int, current: Int, onStep: (Int) -> Unit, onClose: () -> Unit) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }   // opened from "Search all chats": show the match, not the keyboard
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             value = query, onValueChange = onQuery, singleLine = true, placeholder = { Text("Search this chat") },

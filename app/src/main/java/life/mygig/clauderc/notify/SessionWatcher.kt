@@ -31,6 +31,7 @@ import life.mygig.clauderc.api.Updates
 import life.mygig.clauderc.data.SettingsStore
 import life.mygig.clauderc.data.sessionWatchStore
 import life.mygig.clauderc.ssh.SshKeyManager
+import life.mygig.clauderc.widget.WidgetLink
 
 /**
  * Every ~15 minutes (Android's minimum for background work) checks the sessions
@@ -102,11 +103,13 @@ class SessionWatcher(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
 
         fun test(ctx: Context) = notify(ctx, "test", "cLaudeRC test", "If you can read this, session notifications work.")
 
-        internal fun notify(ctx: Context, id: String, title: String, text: String, channel: String = ALERTS) {
+        internal fun notify(ctx: Context, id: String, title: String, text: String, channel: String = ALERTS, briefing: Boolean = false) {
             if (!allowed(ctx)) return
             channel(ctx)
             val open = PendingIntent.getActivity(
-                ctx, 0, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                ctx, if (briefing) 1 else 0,   // its own code: the extra must not reach the other alerts' intent
+                Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .apply { if (briefing) putExtra(WidgetLink.EXTRA_OPEN, WidgetLink.OPEN_BRIEFING) },
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val n = NotificationCompat.Builder(ctx, channel)
@@ -120,7 +123,7 @@ class SessionWatcher(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                     NotificationCompat.Builder(ctx, channel)
                         .setSmallIcon(R.drawable.ic_stat_clauderc)
                         .setContentTitle("cLaudeRC")
-                        .setContentText(if (channel == FINISHED) "A session finished" else "A session needs you")
+                        .setContentText(if (briefing) "Your briefing is ready" else if (channel == FINISHED) "A session finished" else "A session needs you")
                         .build(),
                 )
                 .setContentIntent(open)

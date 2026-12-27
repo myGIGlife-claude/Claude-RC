@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import life.mygig.clauderc.api.QueueChip
 import life.mygig.clauderc.api.Session
+import life.mygig.clauderc.api.TOOLS_MIN_SCRIPT_API
 import life.mygig.clauderc.api.queueChip
 import life.mygig.clauderc.ui.LocalAppLock
 import androidx.compose.runtime.rememberCoroutineScope
@@ -97,7 +99,11 @@ fun SessionsScreen(vm: MainViewModel) {
         vm.general.tab.collect { tab = it }
     }
     Column(Modifier.fillMaxSize()) {
-        Text("Sessions", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 20.dp, top = 12.dp))
+        val st by vm.status.collectAsStateWithLifecycle()
+        Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Sessions", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            if ((st?.scriptApi ?: 0) >= TOOLS_MIN_SCRIPT_API) IconButton(onClick = { vm.chatsSearch.open() }) { Icon(Icons.Filled.Search, contentDescription = "Search all chats") }
+        }
         PillTabs(
             listOf("General chat", "Code chat"), tab, { tab = it; vm.general.selectTab(it) },
             Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -127,6 +133,7 @@ private fun CodeSessions(vm: MainViewModel) {
     val scope = rememberCoroutineScope()
     val st by vm.status.collectAsStateWithLifecycle()
     val queueOn = vm.queue.supported()   // reads st below, so a status refresh recomposes it
+    val previewOn = vm.preview.supported()
     val queueStatus by vm.queue.status.collectAsStateWithLifecycle()
     val queueStates = remember(queueStatus) { queueStatus?.chats.orEmpty().associateBy { it.session } }
 
@@ -147,6 +154,7 @@ private fun CodeSessions(vm: MainViewModel) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (queueOn && st != null) item { QueueRow(vm) }
+            if (st != null && vm.briefing.supported()) item { BriefingRow(vm) }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (sessions.size > 1) QuietChip("Restart all") { confirmRestartAll = true }
@@ -182,8 +190,10 @@ private fun CodeSessions(vm: MainViewModel) {
                 actions = SessionActions(
                     openInClaude = { openInClaude(context) },
                     terminal = { vm.loadTail(s.name) },
+                    preview = if (previewOn) { { vm.preview.show(s.project) } } else null,
                     restart = { confirmRestart = s },
                     stop = { confirmStop = s },
+                    files = if ((st?.scriptApi ?: 0) >= TOOLS_MIN_SCRIPT_API) { { vm.files.open(s.project) } } else null,
                     toggleQueue = if (queueOn) { { vm.queue.setStar(s.name, !s.starred) } } else null,
                     toggleDoneAlerts = if (pushReady) { { vm.push.setSessionPush(s.name, !s.pushDone) } } else null,
                 ),
@@ -249,8 +259,10 @@ private fun CodeSessions(vm: MainViewModel) {
 private class SessionActions(
     val openInClaude: () -> Unit,
     val terminal: () -> Unit,
+    val preview: (() -> Unit)?,
     val restart: () -> Unit,
     val stop: () -> Unit,
+    val files: (() -> Unit)?,
     val toggleDoneAlerts: (() -> Unit)?,
     val toggleQueue: (() -> Unit)?,
 )
@@ -320,6 +332,10 @@ private fun SessionRow(s: Session, queueChip: QueueChip?, onOpen: () -> Unit, ac
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More for ${s.project}") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Terminal") }, onClick = { menu = false; actions.terminal() })
+                    actions.files?.let { open -> DropdownMenuItem(text = { Text("Files") }, onClick = { menu = false; open() }) }
+                    actions.preview?.let { open ->
+                        DropdownMenuItem(text = { Text("Preview") }, onClick = { menu = false; open() })
+                    }
                     DropdownMenuItem(text = { Text("Restart") }, onClick = { menu = false; actions.restart() })
                     DropdownMenuItem(text = { Text("Open in Claude app") }, onClick = { menu = false; actions.openInClaude() })
                     actions.toggleQueue?.let { toggle ->

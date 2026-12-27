@@ -25,6 +25,9 @@ const val CHANGES_MIN_SCRIPT_API = 59
 /** push-categories / push-category / push-notify-once arrived with server script API 60; older servers hide those switches. */
 const val PUSH_CATEGORIES_MIN_SCRIPT_API = 60
 
+/** Project files, search across chats, briefing, live progress and preview (docs/tools-design.md) arrived with server script API 62. */
+const val TOOLS_MIN_SCRIPT_API = 62
+
 /** Usage of the owner's account as the server last saw it (null = unknown). */
 @Serializable
 data class QueueUsage(
