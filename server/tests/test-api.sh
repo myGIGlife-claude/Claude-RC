@@ -2804,7 +2804,7 @@ api "briefing --seen"; check "briefing --seen answers {seen}" "$(jqt '.ok and .d
 echo broken >"$CFGD/usage-cache/_main.json"; mv "$STUB_STATE/gh_token" "$WORK/gh_token.br"; rm -rf "$CFGD/inbox"
 CLAUDERC_NOW=$((BT + 60)); api "briefing"
 check "after --seen it starts there: nothing new" "$(jqt '.data.since == '"$BT"' and .data.queue.done == 0 and .data.queue.limited_min == 0 and [.data.repos[] | select(.commits > 0)] == []')"
-check "gh signed out and a broken usage cache cost only their own fields" "$(jqt '.ok and .data.usage.five == null and (.data.health.logins_failed | index("github")) != null and .data.sessions.total >= 0')"
+check "gh signed out and a broken usage cache (fetched again or left empty) don't fail the rest" "$(jqt '.ok and (.data.usage | keys) == ["five","five_resets","seven","seven_resets"] and (.data.health.logins_failed | index("github")) != null and .data.sessions.total >= 0')"
 mv "$WORK/gh_token.br" "$STUB_STATE/gh_token"
 
 echo "briefing: schedule and tick"
