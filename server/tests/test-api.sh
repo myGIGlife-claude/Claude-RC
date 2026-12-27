@@ -71,6 +71,93 @@ done
 api "ghp_SECRETTOKENVALUE123456"
 grep -q SECRETTOKEN "$HOME/.local/state/claude-launcher/api.log"; [[ $? -ne 0 ]]; check "unknown first word not logged" $?
 
+echo "web preview (SCRIPT_API 62)"
+for bad in "preview-ports x" "preview-connect" "preview-connect 80" "preview-connect 1023" "preview-connect 65536" "preview-connect 99999" \
+  "preview-connect 05173" "preview-connect abc" "preview-connect -3000" "preview-connect 3000 4000" "preview-connect 3000;id" "preview-connect localhost:3000"; do
+  api "$bad"; check "forbidden: '$bad'" "$(jqt '.ok==false and .error.code=="forbidden"')"
+done
+OUT="$("$HOME/bin/claude-setup.sh" --api preview-connect 80 </dev/null 2>/dev/null)"
+check "the server script refuses a low port itself too" "$(jqt '.error.code=="bad_args"')"
+# A listener on a free port. echo = read to EOF, then send it all back; early = answer and close; hold = stay silent.
+cat >"$WORK/listen.py" <<'PY'
+import os, socket, sys, threading
+address, mode, port_file = sys.argv[1:]
+s = socket.socket(socket.AF_INET6 if ":" in address else socket.AF_INET)
+s.bind((address, 0))
+s.listen(20)
+with open(port_file + ".tmp", "w") as f:
+    f.write(str(s.getsockname()[1]))
+os.rename(port_file + ".tmp", port_file)
+
+def serve(c):
+    data = []
+    if mode == "early":
+        c.sendall(b"bye\0")
+    else:
+        while True:
+            block = c.recv(65536)
+            if not block:
+                break
+            data.append(block)
+    if mode == "echo":
+        c.sendall(b"".join(data))
+    c.close()
+
+while True:
+    threading.Thread(target=serve, args=(s.accept()[0],), daemon=True).start()
+PY
+PVPIDS=()
+pvlisten() { # pvlisten <folder> <address> <mode>; sets PORT
+  rm -f "$WORK/pvport"
+  ( cd "$1" && exec python3 "$WORK/listen.py" "$2" "$3" "$WORK/pvport" ) >/dev/null 2>&1 &
+  PVPIDS+=("$!")
+  for _ in {1..200}; do [[ -s "$WORK/pvport" ]] && break; sleep 0.1; done
+  PORT="$(cat "$WORK/pvport" 2>/dev/null)"
+}
+pvconnect() { SSH_ORIGINAL_COMMAND="preview-connect $1" timeout 30 "$HOME/bin/claude-launcher-api"; }
+mkdir -p "$HOME/projects/pv-app/web" "$WORK/pv-outside" "$HOME/projects-other"
+ln -s "$WORK/pv-outside" "$HOME/projects/pv-link"
+pvlisten "$HOME/projects/pv-app/web" 127.0.0.1 echo; PVE=$PORT
+pvlisten "$HOME/projects/pv-app" 0.0.0.0 early; PVY=$PORT
+pvlisten "$HOME/projects/pv-app" 127.0.0.1 hold; PVH=$PORT
+pvlisten "$WORK/pv-outside" 127.0.0.1 echo; PVO=$PORT
+pvlisten "$HOME/projects/pv-link" 127.0.0.1 echo; PVL=$PORT
+pvlisten "$HOME/projects-other" 127.0.0.1 echo; PVN=$PORT
+pvlisten "$HOME/projects" 127.0.0.1 echo; PVR=$PORT
+api "preview-ports"
+check "preview-ports lists a project's listener with its process and project" "$(jqa --argjson p "$PVE" '.ok and any(.data.ports[]; .port==$p and .project=="pv-app" and (.process|startswith("python")))')"
+check "...and one on any address" "$(jqa --argjson p "$PVY" 'any(.data.ports[]; .port==$p)')"
+check "...not one from outside, through a link, in a sibling folder or in the projects folder itself" \
+  "$(jqa --argjson b "[$PVO,$PVL,$PVN,$PVR]" '.ok and all(.data.ports[]; .port as $x | $b | index($x) == null)')"
+for p in "$PVO" "$PVL" "$PVN" "$PVR"; do
+  OUT="$(printf 'GET / HTTP/1.1\r\n\r\n' | pvconnect "$p")"
+  check "preview-connect refuses a listener outside a project" "$(jqt '.ok==false and .error.code=="forbidden"')"
+done
+{ printf 'a\0b\r\n\377\0'; head -c 5000000 /dev/urandom; printf '\0'; } >"$WORK/pv.in"
+pvconnect "$PVE" <"$WORK/pv.in" >"$WORK/pv.out"; OUT="$(stat -c %s "$WORK/pv.out")"
+cmp -s "$WORK/pv.in" "$WORK/pv.out"; check "5 MB with NUL bytes comes back intact after a half-close" $?
+pvconnect "$PVE" <"$WORK/pv.in" | { sleep 2; cat; } >"$WORK/pv.out"; OUT="$(stat -c %s "$WORK/pv.out")"
+cmp -s "$WORK/pv.in" "$WORK/pv.out"; check "...and to a slow reader" $?
+# fd 8: a client that never closes its side; fd 7: its reading end, closed below to make it go away without a word.
+mkfifo "$WORK/pv.fifo" "$WORK/pv.fifo2"; exec 8<>"$WORK/pv.fifo" 7<>"$WORK/pv.fifo2"
+pvconnect "$PVY" <&8 >"$WORK/pv.out" 7>&-; PVRC=$?; OUT="exit $PVRC, $(od -An -tx1 "$WORK/pv.out")"
+[[ $PVRC -eq 0 && "$(od -An -tx1 "$WORK/pv.out" | tr -d ' \n')" == 62796500 ]]; check "it ends when the dev server closes, with the client still open" $?
+pvpumps() { grep -lsxz -- "$HOME/project[s]" /proc/[0-9]*/cmdline; }   # an argument that is the projects folder ([s]: not this grep)
+pvconnect "$PVH" <&8 >"$WORK/pv.fifo2" 7>&- 8>&- &
+for _ in {1..80}; do [[ -n "$(pvpumps)" ]] && break; sleep 0.2; done
+sleep 1; OUT="$(pvpumps)"; [[ -n "$OUT" ]]; check "a silent connection stays up" $?
+exec 7>&-
+for _ in {1..40}; do [[ -z "$(pvpumps)" ]] && break; sleep 0.2; done
+OUT="$(pvpumps)"; [[ -z "$OUT" ]]; check "no process is left once the client has gone" $?
+exec 8>&-
+if python3 -c 'import socket; socket.socket(socket.AF_INET6).bind(("::1", 0))' 2>/dev/null; then
+  pvlisten "$HOME/projects/pv-app" ::1 echo
+  OUT="$(printf 'six' | pvconnect "$PORT")"; [[ "$OUT" == six ]]; check "a listener on ::1 only works" $?
+fi
+kill "${PVPIDS[@]}" 2>/dev/null; wait "${PVPIDS[@]}" 2>/dev/null
+OUT="$(pvconnect "$PVE" </dev/null)"; check "a stopped dev server is refused" "$(jqt '.error.code=="forbidden"')"
+rm -rf "$HOME/projects" "$HOME/projects-other"   # (still the test's own empty home)
+
 echo "status"
 api "status"
 check "status not logged in" "$(jqt '.ok and .data.claude.logged_in==false and .data.github.logged_in==false and .data.aws.logged_in==false')"

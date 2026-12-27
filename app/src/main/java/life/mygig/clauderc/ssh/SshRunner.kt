@@ -347,8 +347,9 @@ object SshRunner {
      * is dialled in turn (a Tailscale address with a short timeout, the last one with the normal one); any failure
      * moves on to the next EXCEPT a host-key mismatch, which stops at once. Every address must show the same
      * pinned key. When all fail, the normal host's error is the one thrown.
+     * ([PreviewTunnel] uses it too, for a connection of its own that never enters the pool.)
      */
-    private fun connect(config: ServerConfig, identity: Ed25519Identity, remembered: String?): Pair<Session, String> {
+    internal fun connect(config: ServerConfig, identity: Ed25519Identity, remembered: String?): Pair<Session, String> {
         val addresses = addressesToTry(config, remembered)
         var last: SshFailure? = null
         for ((i, address) in addresses.withIndex()) {
