@@ -17,7 +17,7 @@ set -uo pipefail
 # and tokens in Claude's settings env, 11 = custom API keys, 12 = Google Play,
 # 13 = Android signing keys, 14 = YouTube, 15 = mcp/plugins/disconnect and
 # session previews, 16 = in-app chat (PIN), 17 = chat uploads + chat log,
-# 18 = MCP sign-in, 19 = repo delete/rename/visibility, 20 = doctor-start, 21 = chat-file, 22 = chat mode, 23 = chat model, 24 = chat questions, 25 = team, 26 = cluster (accounts + usage), 27 = per-chat workers, 32 = cluster-config (per-chat parallel tasks, hand back to main near the 5 h limit), 30 = push (push-config/-register/-session/-test, sessions.push_done), 33 = skills-update, 34 = migrate (migrate-plan/-keygen/-authorize/-send/-passphrase/-status/-restore), 35 = migrate verify/user/signout/reboot (migrate-sudo-check/-create-user/-verify/-signout-old/-reboot), 36 = migrate-clone + a login key and apt tools in migrate-create-user, 37 = worker kinds (worker-add <name> [claude|codex|gemini], kind in worker-list/cluster; Gemini signs in with worker-set-key), 38 = set-secret-file, _FILE/_CREDENTIALS endings, 39 = hosts (host-list/-probe/-add/-test/-remove/-session/-attach), 40 = host-keygen, auth generated, 41 = host-harden, 42 = host-keyimport, 43 = Google Drive backup (drive-login-start/-poll, drive-status/-passphrase/-backup/-backup-status/-list/-delete/-schedule/-logout/-restore)., 44 = host-authorize, 45 = host-key-export, 46 = knowledge-status/-schedule/-refresh, 47 = General chat (general-list/-new/-open/-rename/-stop/-delete, sessions general/chat_id), 50 = grok worker kind, 51 = grok account sign-in (device code; worker-login-cancel), 52 = gemini account sign-in, fail-fast quota errors, 53 = starred-chat queue (queue-status/-on/-off/-star/-log, sessions.starred), 54 = worker-rename, 55 = inbox (inbox, inbox-dismiss), 56 = no chat PIN, 58 = copy between servers (copy-list/-keygen/-authorize/-probe/-send/-status/-apply/-cancel), 59 = activity view (tool details, todos, chat-changes), 60 = push categories + notify-once (push-categories/-category/-notify-once), 61 = chat-fork + session-worktree, 62 = project files + chat search (files-list/-read/-write/-search, chats-search), briefing (briefing/-schedule), live progress (progress-push)
+# 18 = MCP sign-in, 19 = repo delete/rename/visibility, 20 = doctor-start, 21 = chat-file, 22 = chat mode, 23 = chat model, 24 = chat questions, 25 = team, 26 = cluster (accounts + usage), 27 = per-chat workers, 32 = cluster-config (per-chat parallel tasks, hand back to main near the 5 h limit), 30 = push (push-config/-register/-session/-test, sessions.push_done), 33 = skills-update, 34 = migrate (migrate-plan/-keygen/-authorize/-send/-passphrase/-status/-restore), 35 = migrate verify/user/signout/reboot (migrate-sudo-check/-create-user/-verify/-signout-old/-reboot), 36 = migrate-clone + a login key and apt tools in migrate-create-user, 37 = worker kinds (worker-add <name> [claude|codex|gemini], kind in worker-list/cluster; Gemini signs in with worker-set-key), 38 = set-secret-file, _FILE/_CREDENTIALS endings, 39 = hosts (host-list/-probe/-add/-test/-remove/-session/-attach), 40 = host-keygen, auth generated, 41 = host-harden, 42 = host-keyimport, 43 = Google Drive backup (drive-login-start/-poll, drive-status/-passphrase/-backup/-backup-status/-list/-delete/-schedule/-logout/-restore)., 44 = host-authorize, 45 = host-key-export, 46 = knowledge-status/-schedule/-refresh, 47 = General chat (general-list/-new/-open/-rename/-stop/-delete, sessions general/chat_id), 50 = grok worker kind, 51 = grok account sign-in (device code; worker-login-cancel), 52 = gemini account sign-in, fail-fast quota errors, 53 = starred-chat queue (queue-status/-on/-off/-star/-log, sessions.starred), 54 = worker-rename, 55 = inbox (inbox, inbox-dismiss), 56 = no chat PIN, 58 = copy between servers (copy-list/-keygen/-authorize/-probe/-send/-status/-apply/-cancel), 59 = activity view (tool details, todos, chat-changes), 60 = push categories + notify-once (push-categories/-category/-notify-once), 61 = chat-fork + session-worktree, 62 = project files + chat search (files-list/-read/-write/-search, chats-search), briefing (briefing/-schedule), live progress (progress-push), web preview (preview-ports, preview-connect)
 # Bump when the app starts needing a new server feature.
 SCRIPT_API=62
 CLAUDERC_REPO="${CLAUDERC_REPO:-myGIGlife-claude/Claude-RC}"
@@ -4827,6 +4827,205 @@ do_chat_changes() {
   api_ok_file "$tmp.out"
 }
 
+# ---- Web preview (SCRIPT_API 62, docs/tools-design.md): a dev server running in a project, carried to the phone ----
+# One python3 program (stdlib) for both actions, so both use the same rule. A port is allowed only when it is 1024 or
+# higher and EVERY listener that could answer on it is on loopback or any address, belongs to this user, and is held
+# only by processes whose working folder is inside the projects folder (links resolved).
+#   list <projects>            prints {"ports":[...]}
+#   connect <projects> <port>  a refusal prints the usual error JSON; else raw bytes stdin -> port -> stdout
+# (No single quotes inside: it is one single-quoted string.)
+PREVIEW_PY='
+import json, os, select, socket, struct, sys
+
+def listeners():
+    """{port: {4 or 6: [(uid, inode, is_any)]}} for listeners a connection to loopback can reach."""
+    found = {}
+    for path, fam in (("/proc/net/tcp", 4), ("/proc/net/tcp6", 6)):
+        try:
+            with open(path) as f:
+                rows = f.read().splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            col = row.split()
+            if len(col) < 10 or col[3] != "0A":
+                continue
+            addr, port = col[1].split(":")
+            raw = b"".join(struct.pack("=I", int(addr[i:i + 8], 16)) for i in range(0, len(addr), 8))
+            kind = fam
+            if fam == 6 and raw[:12] == bytes(10) + b"\xff\xff":   # ::ffff:127.0.0.1 (Java)
+                raw, kind = raw[12:], 4
+            is_any = not any(raw)
+            if is_any or raw == (b"\x7f\0\0\x01" if kind == 4 else bytes(15) + b"\x01"):
+                found.setdefault(int(port, 16), {}).setdefault(kind, []).append((int(col[7]), col[9], is_any))
+    return found
+
+def holders():
+    """{socket inode: [pid]} for the processes this user can look into."""
+    held = {}
+    for pid in sorted(int(p) for p in os.listdir("/proc") if p.isdigit()):
+        try:
+            fds = os.listdir("/proc/%d/fd" % pid)
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                link = os.readlink("/proc/%d/fd/%s" % (pid, fd))
+            except OSError:
+                continue
+            if link.startswith("socket:["):
+                held.setdefault(link[8:-1], set()).add(pid)
+    return {k: sorted(v) for k, v in held.items()}
+
+def project_of(pid, root):
+    try:
+        cwd = os.readlink("/proc/%d/cwd" % pid)
+    except OSError:
+        return None
+    if not cwd.startswith(root + "/") or not os.path.isdir(cwd):
+        return None
+    return cwd[len(root) + 1:].split("/")[0]
+
+def owner(rows, held, root):
+    """(pid, project) when every listener in rows passes the rule, else None."""
+    first = None
+    for uid, inode, _ in rows:
+        pids = held.get(inode, [])
+        if uid != os.getuid() or not pids:
+            return None
+        for pid in pids:
+            project = project_of(pid, root)
+            if project is None:
+                return None
+            first = first or (pid, project)
+    return first
+
+def name_of(pid):
+    try:
+        with open("/proc/%d/comm" % pid, errors="replace") as f:
+            name = f.read().strip()
+        if name.endswith("MainThread"):   # what newer Node versions call themselves
+            name = os.path.basename(os.readlink("/proc/%d/exe" % pid))
+        return name
+    except OSError:
+        return ""
+
+def allowed(port, fams, held, root):
+    """[(family, address, pid, project)] to dial for this port, best first."""
+    ok = []
+    for kind, fam, addr in ((4, socket.AF_INET, "127.0.0.1"), (6, socket.AF_INET6, "::1")):
+        who = owner(fams[kind], held, root) if port >= 1024 and kind in fams else None
+        if who:
+            ok.append((fam, addr) + who)
+            if kind == 6 and 4 not in fams and any(r[2] for r in fams[6]):   # [::] takes IPv4 too
+                ok.append((socket.AF_INET, "127.0.0.1") + who)
+    return ok
+
+def refuse(code, message):
+    print(json.dumps({"ok": False, "error": {"code": code, "message": message}}))
+    sys.exit(1)
+
+def pump(sock):
+    """Raw bytes both ways, at most one 64 KB block held per direction. Client EOF is passed on as a half-close;
+    ends when the dev server ends or the client has gone."""
+    size = 65536
+    for fd in (0, 1):
+        os.set_blocking(fd, False)
+    sock.setblocking(False)
+    s = sock.fileno()
+    up = down = b""
+    up_open = down_open = True
+    while down or down_open:
+        want = {1: select.POLLOUT if down else 0}   # 0 still reports a client that has gone
+        if up_open and not up:
+            want[0] = select.POLLIN
+        mask = (select.POLLOUT if up else 0) | (select.POLLIN if down_open and not down else 0)
+        if mask:
+            want[s] = mask
+        poll = select.poll()
+        for fd, events in want.items():
+            poll.register(fd, events)
+        ready = dict(poll.poll())
+        if ready.get(1, 0) & (select.POLLERR | select.POLLHUP | select.POLLNVAL):
+            return
+        if 0 in ready:
+            try:
+                up = os.read(0, size)
+                up_open = bool(up)
+            except BlockingIOError:
+                pass
+            except OSError:
+                up_open = False
+            if not up_open:
+                try:
+                    sock.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+        if s in ready and up:
+            try:
+                up = up[sock.send(up):]
+            except BlockingIOError:
+                pass
+            except OSError:   # it takes no more from us, but may still have an answer to read
+                up, up_open = b"", False
+        if s in ready and down_open and not down:
+            try:
+                down = sock.recv(size)
+                down_open = bool(down)
+            except BlockingIOError:
+                pass
+            except OSError:
+                down_open = False
+        if down:
+            try:
+                down = down[os.write(1, down):]
+            except BlockingIOError:
+                pass
+            except OSError:
+                return
+
+root = os.path.realpath(sys.argv[2])
+if sys.argv[1] == "list":
+    held, ports = holders(), []
+    for port, fams in sorted(listeners().items()):
+        ok = allowed(port, fams, held, root)
+        if ok:
+            ports.append({"port": port, "process": name_of(ok[0][2]), "project": ok[0][3]})
+    print(json.dumps({"ports": ports}))
+else:
+    port = int(sys.argv[3])
+    fams = listeners().get(port)
+    targets = allowed(port, fams, holders(), root) if fams else []
+    if not targets:
+        refuse("forbidden", "No dev server of one of your projects is listening on that port.")
+    for fam, addr, _, _ in targets:
+        sock = socket.socket(fam, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(5)
+            sock.connect((addr, port))
+            break
+        except OSError:
+            sock.close()
+    else:
+        refuse("internal", "The dev server did not accept the connection.")
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    pump(sock)
+'
+
+# preview-ports -> {ports:[{port, process, project}]}
+do_preview_ports() {
+  [[ $# -eq 0 ]] || bad_args "preview-ports takes no arguments"
+  need python3
+  api_ok "$(python3 -I -c "$PREVIEW_PY" list "$PROJECTS_DIR")"
+}
+
+# preview-connect <port>: checks the port again, then becomes the byte pump (exec, so no process is left behind it).
+do_preview_connect() {
+  [[ $# -eq 1 && "$1" =~ ^[1-9][0-9]{3,4}$ ]] && (($1 >= 1024 && $1 <= 65535)) || bad_args "usage: preview-connect <port 1024-65535>"
+  need python3
+  exec python3 -I -c "$PREVIEW_PY" connect "$PROJECTS_DIR" "$1" >&3 3>&-
+}
+
 # dialog_open <screen>: a question has the keyboard, so a pasted message would be lost and its Enter could answer it.
 # Not when Claude's input box (a rule, then a line starting with ❯) is there: then the match is only text in the chat.
 # Not when the cursor is on a question's own "type something else" row: that row takes the text (the app's answerAsk).
@@ -7802,7 +8001,7 @@ api_main() {
     login-claude-code | login-github | login-aws-keys | login-gitlab | login-docker | run | claude-cmd | login-token | install-cli | set-secret | set-secret-file | login-keystore | login-apple | youtube-login-start | \
       files-list | files-read | files-write | files-search | chats-search | \
       chat-pin-set | queue-on | queue-star | chat-open | chat-history | chat-watch | chat-changes | general-rename | chat-send | chat-interrupt | chat-commands | permissions-get | permissions-set | chat-file | upload | mcp-auth-start | mcp-auth-finish | push-setup | worker-add | worker-set | worker-set-key | worker-login-code | cluster-assign | \
-      migrate-authorize | migrate-send | migrate-restore | migrate-sudo-check | migrate-create-user | migrate-reboot | copy-list | copy-authorize | copy-probe | copy-send | copy-apply | host-probe | host-add | host-keyimport | host-authorize | host-harden | drive-passphrase) ;;  # these read stdin
+      migrate-authorize | migrate-send | migrate-restore | migrate-sudo-check | migrate-create-user | migrate-reboot | copy-list | copy-authorize | copy-probe | copy-send | copy-apply | preview-connect | host-probe | host-add | host-keyimport | host-authorize | host-harden | drive-passphrase) ;;  # these read stdin
     *) exec 0</dev/null ;;
   esac
 
@@ -7950,6 +8149,8 @@ api_main() {
     chat-history)        do_chat_history "$@" ;;
     chat-watch)          do_chat_watch "$@" ;;
     chat-changes)        do_chat_changes "$@" ;;
+    preview-ports)       do_preview_ports "$@" ;;
+    preview-connect)     do_preview_connect "$@" ;;
     chat-send)           do_chat_send "$@" ;;
     chat-interrupt)      do_chat_interrupt "$@" ;;
     chat-commands)       do_chat_commands "$@" ;;
