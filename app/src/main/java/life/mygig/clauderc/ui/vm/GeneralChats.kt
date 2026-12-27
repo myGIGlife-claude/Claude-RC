@@ -69,7 +69,7 @@ class GeneralChatsController(
     }
 
     /** Starts the chat [id] if it is stopped (same conversation), then opens it. */
-    fun open(id: String) {
+    fun open(id: String, onError: (ApiException) -> Unit = { tools.report(it) }) {
         if (_opening.value != null) return
         _opening.value = id
         openJob = tools.scope.launch {
@@ -79,7 +79,7 @@ class GeneralChatsController(
                 refresh()
                 refreshSessions()
             } catch (e: ApiException) {
-                tools.report(e)
+                onError(e)
             } finally {
                 _opening.value = null
             }

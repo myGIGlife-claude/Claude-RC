@@ -1,12 +1,14 @@
 package life.mygig.clauderc
 
 import life.mygig.clauderc.ui.screens.Block
+import life.mygig.clauderc.ui.screens.CellAlign
 import life.mygig.clauderc.ui.screens.codeLabel
 import life.mygig.clauderc.ui.screens.forSpeech
 import life.mygig.clauderc.ui.screens.normalizeNewlines
 import life.mygig.clauderc.ui.screens.parseBlocks
 import life.mygig.clauderc.ui.screens.parseSegments
 import life.mygig.clauderc.ui.screens.splitAttachments
+import life.mygig.clauderc.ui.screens.splitRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -122,24 +124,108 @@ class ChatMarkdownTest {
         assertEquals("costs \$10", forSpeech("costs \$10"))
     }
 
+    // ----- tables -----
+
+    private fun table(md: String) = parseBlocks(md).single() as Block.Table
+
+    @Test fun tableWithAlignmentBetweenText() {
+        val b = parseBlocks("Results:\n| Name | Qty | Price | Note |\n|---|:-:|--:|:--|\n| Tea | 2 | $3 | hot |\n\nDone.")
+        assertEquals(3, b.size)
+        assertEquals(T("Results:"), b[0])
+        assertEquals(
+            Block.Table(
+                listOf("Name", "Qty", "Price", "Note"),
+                listOf(CellAlign.Start, CellAlign.Center, CellAlign.End, CellAlign.Start),
+                listOf(listOf("Tea", "2", "$3", "hot")),
+            ),
+            b[1],
+        )
+        assertEquals(T("\nDone."), b[2])
+    }
+
+    @Test fun tableOuterPipesAreOptional() {
+        assertEquals(table("| a | b |\n| - | - |\n| 1 | 2 |"), table("a | b\n- | -\n1 | 2"))
+        assertEquals(listOf("one"), table("| one |\n|---|").header)
+    }
+
+    @Test fun tableEscapedAndCodePipesDontSplit() {
+        assertEquals(listOf("a|b", "c"), splitRow("""| a\|b | c |"""))
+        assertEquals(listOf("`x | y`", "z"), splitRow("| `x | y` | z |"))
+        assertEquals(listOf("``p ` | q``", "z"), splitRow("``p ` | q`` | z"))
+        assertEquals(listOf("`x|y`"), splitRow("""`x\|y`"""))
+        // A backtick that never closes is just a character.
+        assertEquals(listOf("`x", "y"), splitRow("| `x | y |"))
+        assertEquals(listOf("a", "", "b"), splitRow("| a | | b |"))
+    }
+
+    @Test fun tableShortRowsPaddedExtraCellsHidden() {
+        val t = table("| a | b |\n|---|---|\n| 1 |\n| 1 | 2 | 3 |")
+        assertEquals(listOf(listOf("1", ""), listOf("1", "2")), t.rows.map { t.cells(it) })
+        assertEquals(listOf("1", "2", "3"), t.rows[1])   // still in the block, only not shown
+    }
+
+    @Test fun notATable() {
+        val wide = "|" + "a|".repeat(51) + "\n|" + "-|".repeat(51)
+        for (md in listOf(
+            "| a | b |",
+            "| a | b |\n| 1 | 2 |",
+            "| a | b |\n|---|",
+            "| a | b |\n|---|---|---|",
+            "| a | b |\n\n|---|---|",
+            "| a | b |\n|---|:|",
+            "Title\n---",
+            "a | b\n---",
+            wide,
+        )) assertEquals(listOf(T(md)), parseBlocks(md))
+        assertEquals(listOf(C("", "| a | b |\n|---|---|")), parseBlocks("```\n| a | b |\n|---|---|\n```"))
+    }
+
+    @Test fun tableEndsWhereSomethingElseStarts() {
+        val head = "| a | b |\n|---|---|\n| 1 | 2 |\n"
+        assertEquals(T("Done."), parseBlocks(head + "Done.")[1])
+        assertEquals(C("shell", "ls | wc"), parseBlocks(head + "$ ls | wc")[1])
+        assertEquals(C("sh", "a | b"), parseBlocks(head + "```sh\na | b\n```")[1])
+        assertEquals(Block.Heading(2, "x | y"), parseBlocks(head + "## x | y")[1])
+    }
+
+    @Test(timeout = 5000) fun hugeTableIsQuick() {
+        val t = table("| a | b |\n|---|---|\n" + "| `x | y |\n".repeat(20_000).trimEnd())
+        assertEquals(20_000, t.rows.size)
+        assertEquals(1, splitRow("` `` ".repeat(20_000)).size)
+    }
+
+    @Test fun tableIsSpokenRowByRow() {
+        assertEquals("Now:\nName, Age.\nBob, 5.\n", forSpeech("Now:\n| Name | Age |\n|---|---|\n| **Bob** | 5 |\n"))
+        assertEquals("a  b", forSpeech("a | b"))
+    }
+
     // ----- property: nothing is lost or reordered -----
 
     private val pool = listOf(
         "text line", "**bold** and `code`", "- item", "  - sub item", "1. step", "    indented", "      deeper", "", "", "",
         "```", "```kotlin", "````", "~~~", "   ```bash", "$ ls -la", "  $ pwd", "# Head", "## Two", "#### four", "see https://x.y/z",
         "[attached: /a/b.png]", "\tTabbed", "say ```x``` inline", "! echo hi", "  ! pwd",
+        "| a | b |", "|---|:-:|", "| 1 | 2 | 3 |", "x | y", "--- | ---", "| `p|q` | \\| |", "| $ 5 |",
     )
 
     private val fenceLine = Regex("^[ \\t]*(`{3,}|~{3,})[^`]*$")
 
-    /** Lines that carry content, as a reader sees them: trimmed, no "$ " prompt, no heading marks, no fence lines or blanks. */
+    private val delimiterLine = Regex("^[|:\\s-]*-[|:\\s-]*$")
+    private val pipes = Regex("(?:\\\\?\\||\\s)+")
+
+    /** Lines that carry content, as a reader sees them: trimmed, no "$ " prompt, heading marks, pipes, fence or delimiter lines or blanks. */
     private fun canon(s: String): List<String> = normalizeNewlines(s).split("\n")
-        .filterNot { fenceLine.matches(it) }
-        .map { it.trim().removePrefix("$ ").replace(Regex("^#{1,3} +"), "").trim() }
+        .filterNot { fenceLine.matches(it) || delimiterLine.matches(it) }
+        .map { it.trim().removePrefix("$ ").replace(Regex("^#{1,3} +"), "").replace(pipes, " ").trim() }
         .filter { it.isNotEmpty() }
 
     private fun visible(blocks: List<Block>): String = blocks.joinToString("\n") {
-        when (it) { is Block.Text -> it.text; is Block.Code -> it.code; is Block.Heading -> it.text }
+        when (it) {
+            is Block.Text -> it.text
+            is Block.Code -> it.code
+            is Block.Heading -> it.text
+            is Block.Table -> (listOf(it.header) + it.rows).joinToString("\n") { row -> row.joinToString(" | ", "| ", " |") }
+        }
     }
 
     @Test fun propertyNothingLost() {

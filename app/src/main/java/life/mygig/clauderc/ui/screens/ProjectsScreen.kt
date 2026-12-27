@@ -211,12 +211,20 @@ private fun RepoActions(vm: MainViewModel, repo: Repo, onDismiss: () -> Unit) {
                         Text("Terminal")
                     }
                 }
+                if (repo.local && !repo.cloning && vm.preview.supported()) OutlinedButton(onClick = { vm.preview.show(repo.name); onDismiss() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Preview")
+                }
                 // A separate checkout on its own branch (wt/<id>), so a second Claude can work without touching this one.
                 if (canWorktree) OutlinedButton(onClick = { vm.startInWorktree(repo.name); onDismiss() }, modifier = Modifier.fillMaxWidth()) {
                     Text("Start in a new worktree")
                 }
-                TextButton(onClick = { openUrl(context, "https://github.com/${repo.fullName}") }) {
-                    Text("Open on GitHub")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (repo.local && !repo.cloning && (st?.scriptApi ?: 0) >= life.mygig.clauderc.api.TOOLS_MIN_SCRIPT_API) {
+                        TextButton(onClick = { vm.files.open(repo.name); onDismiss() }) { Text("Files") }
+                    }
+                    TextButton(onClick = { openUrl(context, "https://github.com/${repo.fullName}") }) {
+                        Text("Open on GitHub")
+                    }
                 }
                 HorizontalDivider()
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

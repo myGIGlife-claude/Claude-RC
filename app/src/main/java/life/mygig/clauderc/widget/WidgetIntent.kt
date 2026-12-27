@@ -8,6 +8,7 @@ sealed interface WidgetTap {
     data object Keys : WidgetTap
     data object NewChat : WidgetTap
     data object Cluster : WidgetTap
+    data object Briefing : WidgetTap
 }
 
 /**
@@ -21,5 +22,6 @@ fun parseWidgetTap(open: String?, session: String?): WidgetTap? = when (open) {
     WidgetLink.OPEN_KEYS -> WidgetTap.Keys
     WidgetLink.OPEN_NEW_CHAT -> WidgetTap.NewChat
     WidgetLink.OPEN_CLUSTER -> WidgetTap.Cluster
+    WidgetLink.OPEN_BRIEFING -> WidgetTap.Briefing
     else -> null
 }

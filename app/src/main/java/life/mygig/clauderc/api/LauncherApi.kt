@@ -233,6 +233,19 @@ class LauncherApi(
     suspend fun pushCategory(name: String, on: Boolean): PushCategories = call("push-category $name ${if (on) "on" else "off"}")
     suspend fun pushNotifyOnce(session: String): JsonObject { requireName(session); return call("push-notify-once $session") }
     suspend fun pushTest(): PushTestResult = call("push-test", timeoutMs = 60_000)
+    /** What happened since the owner last saw a briefing. The server reads every repo and asks GitHub first, so it can take a while. */
+    suspend fun briefing(): Briefing = call("briefing", timeoutMs = 120_000)
+    /** The briefing was shown: the next one starts now. */
+    suspend fun briefingSeen(): JsonObject = call("briefing --seen")
+    suspend fun briefingSchedule(): BriefingSchedule = call("briefing-schedule")
+    /** The daily push at [time] (a quarter hour, "HH:MM") in [zone]; a null time turns it off. */
+    suspend fun briefingSchedule(time: String?, zone: String?): BriefingSchedule {
+        if (time == null) return call("briefing-schedule off")
+        if (!briefingTimeOk(time) || zone == null || briefingZone(zone) == null) throw ApiException(Codes.INVALID_NAME, "Bad briefing time or time zone")
+        return call("briefing-schedule $time $zone")
+    }
+    suspend fun progressPush(): ProgressPush = call("progress-push")
+    suspend fun progressPush(on: Boolean): ProgressPush = call("progress-push ${if (on) "on" else "off"}")
     suspend fun doctorStart(): StartResult = call("doctor-start")
     suspend fun mcpRefresh(): McpData = call("mcp-refresh", timeoutMs = 150_000)
     suspend fun mcpAuthStart(name: String): LoginUrl = call("mcp-auth-start", stdin = name, timeoutMs = 240_000)
@@ -384,6 +397,19 @@ class LauncherApi(
     suspend fun permissionsGet(session: String): Permissions { requireName(session); return call("permissions-get $session", stdin = NO_PIN) }
     /** One change to a settings file's permissions; [json] is {scope, op, list, rule, new, mode} (see permissionChange). */
     suspend fun permissionsSet(session: String, json: String): JsonObject { requireName(session); return call("permissions-set $session", stdin = NO_PIN + "\n" + json) }
+    // Project files and search across chats (check [TOOLS_MIN_SCRIPT_API] first): one JSON line on stdin, no PIN line.
+    // Never add these to COALESCED.
+    suspend fun filesList(project: String, path: String): FileList { requireName(project); return call("files-list $project", stdin = pathInput(path)) }
+    suspend fun filesRead(project: String, path: String): FileText { requireName(project); return call("files-read $project", stdin = pathInput(path)) }
+    /** Refused with [FILE_CHANGED] unless the file still has [sha], the one it was opened with. */
+    suspend fun filesWrite(project: String, path: String, sha: String, text: String): FileSaved {
+        requireName(project)
+        return call("files-write $project", stdin = writeInput(path, sha, text))
+    }
+    suspend fun filesSearch(project: String, q: String, byText: Boolean): FileHits { requireName(project); return call("files-search $project", stdin = fileSearchInput(q, byText)) }
+    suspend fun chatsSearch(q: String): ChatHits = call("chats-search", stdin = chatsSearchInput(q))
+    /** The dev servers running in the projects (web preview). */
+    suspend fun previewPorts(): PreviewPorts = call("preview-ports")
     suspend fun queueStatus(): QueueStatus = call("queue-status")
     suspend fun queueOn(): QueueStatus = call("queue-on", stdin = NO_PIN)
     suspend fun queueOff(): QueueStatus = call("queue-off")

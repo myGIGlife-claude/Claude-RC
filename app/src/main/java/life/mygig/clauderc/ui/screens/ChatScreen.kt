@@ -147,6 +147,8 @@ fun ChatScreen(vm: MainViewModel, session: String) {
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var matchAt by remember { mutableStateOf(0) }
+    // Opened from Search all chats: the same words are searched here.
+    LaunchedEffect(session) { vm.chatsSearch.takeWords(session)?.let { query = it; searching = true } }
     val matches = remember(chat?.messages, query, searching) { if (searching) findMatches(chat?.messages.orEmpty(), query) else emptyList() }
     val shownMatch = if (matches.isEmpty()) 0 else matchAt.coerceIn(0, matches.size - 1)
     // Opening a chat, and every change while it is on screen, counts as seen (the list's dot).
@@ -315,7 +317,8 @@ private fun Messages(vm: MainViewModel, voice: ChatVoice, messages: List<ChatMes
     var landed by remember { mutableStateOf(false) }   // first load jumps to the bottom; later messages scroll
     LaunchedEffect(list.size) {
         if (list.isEmpty()) return@LaunchedEffect
-        if (landed) state.animateScrollToItem(list.size - 1) else { state.scrollToItem(list.size - 1); landed = true }
+        // Opened on a search (Search all chats): the match above is where to land, not the bottom.
+        if (landed) state.animateScrollToItem(list.size - 1) else { if (matches.isEmpty()) state.scrollToItem(list.size - 1); landed = true }
     }
     // Bubbles may grow on a wide window (foldable inner screen, tablet) so code boxes get room; the chat column stops at 720dp.
     val wide = currentLayoutKind() != LayoutKind.COMPACT
@@ -396,8 +399,8 @@ internal fun modelName(id: String): String {
     return name.replaceFirstChar { it.uppercase() } + if (version.isEmpty()) "" else " $version"
 }
 
-/** Reply text made listenable: no code blocks, links or markdown marks. */
-internal fun forSpeech(t: String) = t
+/** Reply text made listenable: no code blocks, links or markdown marks; tables as sentences. */
+internal fun forSpeech(t: String) = tablesForSpeech(t)
     .replace(Regex("```[\\s\\S]*?```"), " (code) ")
     .replace(COMMAND_RUN_RE, " (code) ")   // "$ command" lines show as a code box: not read out either
     .replace(URL_RE, " link ")

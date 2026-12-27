@@ -16,7 +16,13 @@ class PushService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val d = message.data
         val s = runBlocking { SettingsStore(applicationContext).current() }
-        if (!s.notify || !SessionWatcher.allowed(applicationContext)) return
+        val show = s.notify && SessionWatcher.allowed(applicationContext)
+        if (d["kind"] == "progress") { Progress.handle(applicationContext, d, show); return }
+        if (!show) return
+        if (d["kind"] == "briefing") {
+            SessionWatcher.notify(applicationContext, "briefing", d["title"] ?: "Morning briefing", d["body"] ?: "", SessionWatcher.FINISHED, briefing = true)
+            return
+        }
         val channel = if (d["channel"] == "finished") SessionWatcher.FINISHED else SessionWatcher.ALERTS
         SessionWatcher.notify(applicationContext, d["session"] ?: "push", d["title"] ?: "cLaudeRC", d["body"] ?: "", channel)
     }

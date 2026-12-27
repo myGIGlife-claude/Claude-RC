@@ -99,5 +99,6 @@ object WidgetLink {
     const val OPEN_KEYS = "keys"           // Connections tab, Keys section
     const val OPEN_NEW_CHAT = "new_chat"   // Sessions tab, General chat, start a new chat
     const val OPEN_CLUSTER = "cluster"     // Claude tab, cLaudeCluster (usage)
+    const val OPEN_BRIEFING = "briefing"   // the Briefing screen (sent by its push, not by a widget)
     fun validSession(name: String?) = name != null && PROJECT_NAME_RE.matches(name)
 }

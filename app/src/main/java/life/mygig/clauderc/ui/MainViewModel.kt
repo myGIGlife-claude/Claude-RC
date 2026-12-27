@@ -41,6 +41,7 @@ import life.mygig.clauderc.api.NewResult
 import life.mygig.clauderc.api.OwnersData
 import life.mygig.clauderc.api.McpServer
 import life.mygig.clauderc.api.Repo
+import life.mygig.clauderc.notify.Progress
 import life.mygig.clauderc.notify.Push
 import life.mygig.clauderc.notify.SessionWatcher
 import life.mygig.clauderc.api.RunResult
@@ -51,17 +52,22 @@ import life.mygig.clauderc.data.AppSettings
 import life.mygig.clauderc.data.SettingsStore
 import life.mygig.clauderc.data.ThemeMode
 import life.mygig.clauderc.ssh.HostKeyInfo
+import life.mygig.clauderc.ssh.PreviewTunnel
 import life.mygig.clauderc.ssh.SshKeyManager
 import life.mygig.clauderc.ssh.SshRunner
 import life.mygig.clauderc.ui.vm.AddServerController
+import life.mygig.clauderc.ui.vm.BriefingController
 import life.mygig.clauderc.ui.vm.ChatController
+import life.mygig.clauderc.ui.vm.ChatsSearchController
 import life.mygig.clauderc.ui.vm.ConnectionsController
 import life.mygig.clauderc.ui.vm.CopyController
 import life.mygig.clauderc.ui.vm.DriveController
+import life.mygig.clauderc.ui.vm.FilesController
 import life.mygig.clauderc.ui.vm.HostsController
 import life.mygig.clauderc.ui.vm.KnowledgeController
 import life.mygig.clauderc.ui.vm.LoginsController
 import life.mygig.clauderc.ui.vm.GeneralChatsController
+import life.mygig.clauderc.ui.vm.PreviewController
 import life.mygig.clauderc.ui.vm.PushController
 import life.mygig.clauderc.ui.vm.QueueController
 import life.mygig.clauderc.ui.vm.ServicesController
@@ -122,7 +128,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** App lock: false until the user unlocks; set back to false after time in the background. */
     private val _unlocked = MutableStateFlow(false)
     val unlocked = _unlocked.asStateFlow()
-    fun lockApp() { _unlocked.value = false }
+    fun lockApp() { _unlocked.value = false; preview.pause() }
     fun markUnlocked() { _unlocked.value = true }
 
     // Every running action has an entry, so one finishing doesn't clear another's spinner.
@@ -147,6 +153,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val general = GeneralChatsController(api, tools, { _status.value?.scriptApi }, { chats.openChat(it) }) { refreshSessions() }
     /** Auto-continue queue: kill switch, stars, log (docs/queue-design.md). */
     val queue = QueueController(api, tools, { _status.value?.scriptApi ?: 0 }) { edit -> _sessions.value = edit(_sessions.value) }
+    /** Project files: browser, search, viewer and editor (docs/tools-design.md). */
+    val files = FilesController(api, tools)
+    /** Search across all chats, from the Sessions screen. */
+    val chatsSearch = ChatsSearchController(api, tools, { id, onError -> general.open(id, onError) }) { chats.openChat(it) }
+    /** The Briefing screen, its daily push and the live progress switch (docs/tools-design.md). */
+    val briefing = BriefingController(api, tools) { _status.value?.scriptApi }
+    /** Web preview: a project's dev server, shown in the app (docs/tools-design.md). */
+    val preview = PreviewController(viewModelScope, { _status.value?.scriptApi ?: 0 }, { api.previewPorts().ports }) { port ->
+        PreviewTunnel.open(store.current().toServerConfig(), keys.identity(), port)
+    }
+    override fun onCleared() { preview.close() }
     /** Settings › Connection › Copy: files and secrets from one server to another (docs/copy-design.md). */
     val copy = CopyController(tools, store) { apiFor(it) }
     /** Team (extra Claude accounts), cluster settings and the open chat's workers. */
@@ -277,6 +294,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun completeShare(session: String?) {
         val p = _share.value ?: return
         _share.value = null
+        closeTools()
         _showSettings.value = false
         if (_tail.value != null) closeTail()
         if (chats.chatSession.value != null) chats.closeChat()
@@ -295,14 +313,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The full-screen Files and Search all chats go, except a file with unsaved text. */
+    private fun closeTools() {
+        chatsSearch.close()
+        files.closeUnlessEdited()
+    }
+
     /** MainActivity hands over a widget tap; it runs once the app is unlocked. */
     fun openFromWidget(t: WidgetTap) { widgetTap.value = t }
 
     private fun handleWidgetTap(t: WidgetTap) {
         // Whatever covers the tabs goes, so the place the widget named shows.
+        closeTools()
         _showSettings.value = false
         if (_tail.value != null) closeTail()
         if (chats.chatSession.value != null) chats.closeChat()
+        briefing.close()
+        preview.close()
         when (t) {
             WidgetTap.Sessions -> selectTab(Tab.SESSIONS)
             is WidgetTap.Session -> openSessionFromWidget(t.name)
@@ -320,6 +347,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             WidgetTap.Cluster -> {
                 connections.presetTab(Tab.COMMAND, 0)   // Accounts: the cLaudeCluster section
                 selectTab(Tab.COMMAND)
+            }
+            WidgetTap.Briefing -> {
+                selectTab(Tab.SESSIONS)
+                briefing.open()
             }
         }
     }
@@ -379,7 +410,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setNotify(on: Boolean) = viewModelScope.launch {
         store.setNotify(on)
         val ctx = getApplication<Application>()
-        if (on) { SessionWatcher.schedule(ctx); push.setupPush() } else SessionWatcher.cancel(ctx)
+        if (on) { SessionWatcher.schedule(ctx); push.setupPush() } else { SessionWatcher.cancel(ctx); Progress.clear(ctx) }
     }
 
     /** A restart that was refused because Claude is still working: ask before forcing it. */
@@ -595,6 +626,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** False while the app is in the background: screens pause their refresh loops (battery, data). */
     fun setForeground(on: Boolean) {
         _foreground.value = on
+        preview.setForeground(on)
         if (on && !push.pushReady.value) viewModelScope.launch { if (store.current().notify && !Push.active(getApplication<Application>())) push.setupPush() }   // retry after offline / locked starts
     }
 
@@ -896,6 +928,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         connections.clearServerState()
         general.clearServerState()
         queue.clearServerState()
+        files.clearServerState()
+        chatsSearch.clearServerState()
+        briefing.clearServerState()
+        Progress.clear(getApplication())   // a tap would look for the old server's session on the new one
+        preview.clearServerState()
         chats.clearServerState()   // chat log, open chat, queued messages, drafts (session names repeat across servers)
         SshRunner.closeAll()   // a removed or changed server's connection must not linger
     }
