@@ -2486,6 +2486,97 @@ api "status"; check "push hooks are added once" "$(jq -e '(.hooks.Notification |
 rm -f "$HOME/.config/claude-launcher/push.json" "$HOME/.config/claude-launcher/fcm-key.json"
 OUT="$(python3 "$HERE/test-push.py" 2>&1)"; check "claude-push against a fake Google" $?
 
+echo "briefing: runner"
+for bad in "briefing x" "briefing --seen x" "briefing-schedule 07:05 America/Chicago" "briefing-schedule 7:00 UTC" "briefing-schedule 24:00 UTC" \
+  "briefing-schedule 07:00 ../etc" "briefing-schedule 07:00 UTC x" "briefing-schedule off UTC" "briefing-schedule America/Chicago" "briefing-schedule --off" \
+  "progress-push x" "progress-push on off"; do
+  api "$bad"; check "forbidden: '$bad'" "$(jqt '.ok==false and .error.code=="forbidden"')"
+done
+
+echo "briefing: counts"
+CFGD="$HOME/.config/claude-launcher"; BRD="$CFGD/briefing"; BP="$HOME/projects"
+export CLAUDERC_NOW; CLAUDERC_NOW=$(date +%s); BT=$CLAUDERC_NOW
+rm -rf "$CFGD/inbox" "$BRD"; mkdir -p "$CFGD/queue" "$CFGD/usage-cache"
+BRTOK=0; [[ -f "$STUB_STATE/gh_token" ]] || { BRTOK=1; echo ghp_x >"$STUB_STATE/gh_token"; }
+blog() { printf '%s\t%s\t%s\t\n' "$(date -u -d "@$((BT - $1))" +%Y-%m-%dT%H:%M:%SZ)" "$2" "$3"; }
+{ blog 90000 qa "done"; } >"$CFGD/queue/log.1"
+{ blog 7200 qa "done"; blog 7000 qa "done"; blog 6900 qb "done"; blog 6800 qb question; echo "not a log line"; blog 6000 - limited; blog 3600 - resumed; } >"$CFGD/queue/log"
+jq -nc --argjson t "$BT" '{ts:$t, retry_until:0, five:42, seven:61, five_resets:"2027-01-01T00:00:00Z", seven_resets:null}' >"$CFGD/usage-cache/_main.json"
+git init -q -b main "$BP/brief-a"; git -C "$BP/brief-a" remote add origin https://github.com/demo-user/brief-a.git
+bcommit() { GIT_COMMITTER_DATE="@$((BT - $1)) +0000" git -C "$BP/brief-a" commit -q --allow-empty -m "$2"; }
+bcommit 200000 "old one"; bcommit 5000 "first"; git -C "$BP/brief-a" checkout -q -b side; bcommit 4000 "$(printf 'x%.0s' {1..100})"; git -C "$BP/brief-a" checkout -q main
+mkdir -p "$BP/brief-broken/.git"; echo junk >"$BP/brief-broken/.git/HEAD"
+echo '[{"number":1,"title":"T","headRefOid":"a","isDraft":false,"mergeable":"MERGEABLE","isCrossRepository":false,"baseRefName":"main","updatedAt":"2026-11-20T10:00:00Z","statusCheckRollup":[{"__typename":"CheckRun","conclusion":"SUCCESS"}]}]' >"$STUB_STATE/gh-prs-demo-user_brief-a.json"
+echo '[{"databaseId":5,"workflowName":"build","status":"completed","conclusion":"failure","headSha":"x","createdAt":"2026-11-20T12:00:00Z"}]' >"$STUB_STATE/gh-runs-demo-user_brief-a.json"
+api "briefing"
+check "briefing: contract fields" "$(jqt '.ok and (.data | keys) == ["headline","health","inbox_count","now","queue","repos","sessions","since","usage"] and (.data.sessions | keys) == ["idle","total","waiting","working"] and (.data.health | keys) == ["disk_free_pct","drive_backup_age_days","knowledge_age_days","load1","logins_failed","scripts_ok","uptime_days"]')"
+check "...since is a day ago the first time" "$(jqt '.data.now == '"$BT"' and .data.since == '"$((BT - 86400))")"
+check "...queue counts from the log (older and broken lines left out)" "$(jqt '.data.queue | (.done == 3 and .questions == 1 and .limited_min == 40 and .per_chat == [{session:"qa",done:2},{session:"qb",done:1}])')"
+check "...repo: commits of every local branch, short subjects, build, PRs" "$(jqt '.data.repos[] | select(.repo == "demo-user/brief-a") | .commits == 2 and .subjects == [("x" * 80), "first"] and .build == "red" and .prs_ready == 1')"
+check "...a broken repo doesn't fail it" "$(jqt '[.data.repos[] | select(.repo == "brief-broken")] == []')"
+check "...usage from the cache" "$(jqt '.data.usage == {five:42, seven:61, five_resets:"2027-01-01T00:00:00Z", seven_resets:null}')"
+check "...numbers in health, inbox count" "$(jqt '(.data.health | (.disk_free_pct | type) == "number" and (.load1 | type) == "number" and (.uptime_days | type) == "number" and (.logins_failed | type) == "array") and .data.inbox_count >= 2')"
+check "...headline, with the waiting chats" "$(jqt '.data | (.sessions.waiting) as $w | .headline == ("3 tasks done · 1 question" + (if $w == 0 then "" elif $w == 1 then " · 1 chat waiting" else " · \($w) chats waiting" end) + " · 1 PR to merge · 1 build failed")')"
+api "briefing --seen"; check "briefing --seen answers {seen}" "$(jqt '.ok and .data == {seen:'"$BT"'}')"
+[[ "$(stat -c %a "$BRD")" == 700 && "$(stat -c %a "$BRD/last")" == 600 ]]; check "...state is private" $?
+echo broken >"$CFGD/usage-cache/_main.json"; mv "$STUB_STATE/gh_token" "$WORK/gh_token.br"; rm -rf "$CFGD/inbox"
+CLAUDERC_NOW=$((BT + 60)); api "briefing"
+check "after --seen it starts there: nothing new" "$(jqt '.data.since == '"$BT"' and .data.queue.done == 0 and .data.queue.limited_min == 0 and [.data.repos[] | select(.commits > 0)] == []')"
+check "gh signed out and a broken usage cache cost only their own fields" "$(jqt '.ok and .data.usage.five == null and (.data.health.logins_failed | index("github")) != null and .data.sessions.total >= 0')"
+mv "$WORK/gh_token.br" "$STUB_STATE/gh_token"
+
+echo "briefing: schedule and tick"
+cp "$HOME/.local/bin/claude-push" "$WORK/claude-push.br"
+printf '#!/bin/sh\nprintf "%%s " "$*" >>"%s/br-push"; cat >>"%s/br-push"; echo "{\\"sent\\":$(cat "%s/br-sent")}"\n' "$WORK" "$WORK" "$WORK" >"$HOME/.local/bin/claude-push"
+echo 1 >"$WORK/br-sent"; : >"$WORK/br-push"
+echo "0 1 * * * echo mine" >"$STUB_STATE/crontab"
+BDAY="$(TZ=America/Chicago date -d "@$((BT + 86400))" +%F)"
+bat() { CLAUDERC_NOW="$(TZ=America/Chicago date -d "$(date -d "$BDAY +$1 day" +%F) $2" +%s)"; }   # <days after BDAY> <HH:MM in Chicago>
+btick() { bat "$1" "$2"; "$HOME/bin/claude-setup.sh" --briefing-tick >/dev/null 2>&1; }
+bn() { [[ "$(wc -l <"$WORK/br-push")" == "$1" ]]; }   # pushes so far
+bat 0 06:00
+api "briefing-schedule"; check "schedule: off at first" "$(jqt '.ok and .data == {time:null, tz:null}')"
+api "briefing-schedule 07:00 America/Nowhere"; check "schedule: unknown zone refused" "$(jqt '.ok==false and .error.code=="invalid_name"')"
+! grep -q clauderc-briefing "$STUB_STATE/crontab"; check "...no crontab line" $?
+api "briefing-schedule 07:00 America/Chicago"; check "schedule: set" "$(jqt '.ok and .data == {time:"07:00", tz:"America/Chicago"}')"
+api "briefing-schedule 07:15"; check "schedule: a new time keeps the zone" "$(jqt '.data == {time:"07:15", tz:"America/Chicago"}')"
+api "briefing-schedule"; check "schedule: read back" "$(jqt '.data == {time:"07:15", tz:"America/Chicago"}')"
+[[ "$(grep -c '# clauderc-briefing$' "$STUB_STATE/crontab")" == 1 ]] && grep -qxF "*/5 * * * * '$HOME/bin/claude-setup.sh' --briefing-tick >/dev/null 2>&1 # clauderc-briefing" "$STUB_STATE/crontab" && grep -qxF "0 1 * * * echo mine" "$STUB_STATE/crontab"
+check "schedule: exactly one crontab line, others kept" $?
+btick 0 07:10; bn 0; check "tick: nothing before the time" $?
+btick 0 07:15; bn 1; check "tick: one push at the time (in the chosen zone)" $?
+[[ "$(cut -d' ' -f1 "$WORK/br-push")" == --briefing ]] && cut -d' ' -f2- "$WORK/br-push" | jq -e 'keys == ["body","title"] and .title == "Morning briefing" and (.body | length > 0)' >/dev/null; check "...title and headline on stdin" $?
+btick 0 07:20; btick 0 23:55; btick 1 07:10; bn 1; check "tick: once per local day" $?
+btick 1 11:00; bn 2; check "tick: a missed time goes out later the same day" $?
+echo 0 >"$WORK/br-sent"; btick 2 07:15; btick 2 07:20; bn 4; check "tick: a push no phone took is tried again" $?
+echo 1 >"$WORK/br-sent"; btick 2 07:25; btick 2 07:30; bn 5; check "...until one takes it" $?
+echo 0 >"$WORK/br-sent"; for m in 15 20 25 30 35 40 45 50; do btick 3 "07:$m"; done; bn 11; check "...at most 6 times a day" $?
+echo 1 >"$WORK/br-sent"; rm -f "$BRD/sent"; bat 3 12:00; api "briefing-schedule 07:00 America/Chicago"
+btick 3 12:05; bn 11; check "a time already past today starts tomorrow" $?
+btick 4 07:00; bn 12; check "...and does push then" $?
+api "briefing-schedule off"; check "schedule: off" "$(jqt '.ok and .data == {time:null, tz:null}')"
+[[ "$(cat "$STUB_STATE/crontab")" == "0 1 * * * echo mine" ]]; check "...removes only our crontab line" $?
+btick 5 09:00; bn 12; check "...and a leftover tick sends nothing" $?
+cp "$WORK/claude-push.br" "$HOME/.local/bin/claude-push"; chmod +x "$HOME/.local/bin/claude-push"
+rm -rf "$BP/brief-a" "$BP/brief-broken" "$BRD" "$CFGD/inbox" "$CFGD/usage-cache/_main.json" "$CFGD/queue/log" "$CFGD/queue/log.1" "$STUB_STATE"/gh-*-demo-user_brief-a.json "$STUB_STATE/gh-calls" "$STUB_STATE/crontab"
+((BRTOK == 0)) || rm -f "$STUB_STATE/gh_token"
+unset CLAUDERC_NOW
+
+echo "live progress switch and hooks"
+CS="$HOME/.claude/settings.json"; mkdir -p "$HOME/.claude"; [[ ! -f "$CS" ]] || cp "$CS" "$WORK/settings.br"
+echo '{"project_id":"p"}' >"$CFGD/push.json"
+echo '{"theme":"dark","hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"mine.sh"}]}],"PreToolUse":[{"hooks":[{"type":"command","command":"other.sh"}]}]}}' >"$CS"
+api "progress-push"; check "progress-push: off by default" "$(jqt '.ok and .data == {on:false}')"
+api "progress-push on"; check "progress-push on" "$(jqt '.ok and .data == {on:true}')"
+jq -e '.theme == "dark" and .hooks.PreToolUse == [{hooks:[{type:"command",command:"other.sh"}]}] and .hooks.PostToolUse[0] == {matcher:"Bash",hooks:[{type:"command",command:"mine.sh"}]}
+  and (.hooks.PostToolUse | length) == 2 and .hooks.PostToolUse[1].matcher == "TodoWrite" and (.hooks.PostToolUse[1].hooks[0].command | endswith("/claude-push"))
+  and (.hooks.UserPromptSubmit | length) == 1 and (.hooks.UserPromptSubmit[0] | has("matcher") | not) and (.hooks.Stop | length) == 1 and (.hooks.Notification | length) == 1' "$CS" >/dev/null 2>&1
+check "hooks added next to the owner's own" $?
+cp "$CS" "$WORK/settings.once"; api "progress-push on"; cmp -s "$CS" "$WORK/settings.once"; check "...once" $?
+api "progress-push off"; check "progress-push off" "$(jqt '.ok and .data == {on:false}')"
+api "progress-push"; check "...stays off" "$(jqt '.data == {on:false}')"
+rm -rf "$CFGD/push.json" "$CFGD/push-progress"; [[ ! -f "$WORK/settings.br" ]] || cp "$WORK/settings.br" "$CS"
+
 echo "migrate"
 # Earlier tests run install.sh against this HOME, which installs the REAL claude-backup over the stub: put the stub back.
 cp "$HERE/stubs/claude-backup" "$HOME/.local/bin/claude-backup"; chmod +x "$HOME/.local/bin/claude-backup"

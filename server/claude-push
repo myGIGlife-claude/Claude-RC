@@ -6,14 +6,20 @@ sends a Firebase Cloud Messaging push to every registered phone. Also:
   claude-push --test   send a test push, print {"sent": N}
   claude-push --alert <session> <question|needs_you|error>
                        tell the phone a queued chat stopped (names only, never chat text)
+  claude-push --briefing
+                       send the morning briefing ({"title","body"} on stdin), print {"sent": N}
   claude-push --setup  with fcm-key.json saved: register the Android app in that
                        Firebase project, fetch its public ids into push.json
 Config lives in ~/.config/claude-launcher/: push.json (public Firebase ids),
 fcm-key.json (service-account key, mode 600), push-tokens (one device per
-line), push-done/<session> (a file = "finished" alerts on for that session).
+line), push-done/<session> (a file = "finished" alerts on for that session),
+push-progress/ (`on` = live progress on; <session>.json = the turn's counts).
+Live progress (UserPromptSubmit / PostToolUse of TodoWrite / Stop) is sent by a
+detached copy of this program (--progress), so those hooks return at once and
+print nothing: Claude would read UserPromptSubmit's stdout as context.
 Hooks must never break Claude: every failure ends in exit 0.
 """
-import base64, json, os, re, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import base64, fcntl, json, os, re, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
 CFG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "claude-launcher")
 TOKEN_URL = os.environ.get("CLAUDE_PUSH_TOKEN_URL", "https://oauth2.googleapis.com/token")
@@ -41,7 +47,13 @@ def access_token(key, scope=SCOPE):
 
 
 def send(title, body, channel, session, kind):
-    """Push to every device. Returns how many accepted it; drops tokens Google says are gone."""
+    data = {"title": title, "body": body, "channel": channel, "session": session, "kind": kind}
+    return send_data(lambda: data)
+
+
+def send_data(make, priority="HIGH"):
+    """Push to every device. Returns how many accepted it; drops tokens Google says are gone.
+    make() gives the data right before each request, or None when it is out of date: then stop and return None."""
     with open(os.path.join(CFG, "push.json")) as f:
         project = json.load(f)["project_id"]
     with open(os.path.join(CFG, "fcm-key.json")) as f:
@@ -51,9 +63,11 @@ def send(title, body, channel, session, kind):
         tokens = [t for t in f.read().split() if t]
     sent, dead = 0, set()
     for t in tokens:
+        data = make()
+        if data is None:
+            return None
         # Data-only, so the app decides whether to show it (its notifications switch) and on which channel.
-        msg = {"message": {"token": t, "android": {"priority": "HIGH"},
-                           "data": {"title": title, "body": body, "channel": channel, "session": session, "kind": kind}}}
+        msg = {"message": {"token": t, "android": {"priority": priority}, "data": data}}
         req = urllib.request.Request(SEND_URL.format(project), data=json.dumps(msg).encode(),
                                      headers={"Authorization": "Bearer " + bearer, "Content-Type": "application/json"})
         try:
@@ -138,6 +152,93 @@ def session_name():
     return out if NAME_RE.match(out) else ""
 
 
+PROGRESS_DIR = os.path.join(CFG, "push-progress")
+PROGRESS_EVERY = 20  # seconds between updates of one session
+
+
+def progress_state(name, change):
+    """Run change(state) on the session's progress state under its lock, save it, return what change returned."""
+    path = os.path.join(PROGRESS_DIR, name + ".json")
+    with open(path + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            with open(path) as f:
+                s = json.load(f)
+        except (OSError, ValueError):
+            s = {}
+        out = change(s)
+        with open(path + ".new", "w") as f:
+            json.dump(s, f)
+        os.replace(path + ".new", path)
+    return out
+
+
+def progress_hook(ev, name):
+    """Note the event in the session's state (counts only) and start a detached sender if the phone should hear of it.
+    State: started, ended (this turn), open (the phone got a start and no end yet), done, total, last (update), seq."""
+    event, now = ev.get("hook_event_name"), int(time.time())
+    # Switched off in mid-turn: Stop still ends what the phone is showing.
+    if not os.path.exists(os.path.join(PROGRESS_DIR, name + ".json" if event == "Stop" else "on")):
+        return
+    if event == "PostToolUse" and (ev.get("tool_name") != "TodoWrite" or ev.get("agent_id")):  # a subagent's list isn't the chat's
+        return
+
+    def change(s):
+        if event == "UserPromptSubmit":
+            s.update(started=max(now, s.get("started", 0) + 1), ended=False, done=0, total=0)
+            return "start", s["started"]
+        if s.get("ended", True):  # no start seen for this turn
+            return None
+        if event == "Stop":
+            s["ended"] = True
+            return ("end", s["started"]) if s.get("open") else None
+        todos = (ev.get("tool_input") or {}).get("todos") or []
+        s.update(done=sum(t.get("status") == "completed" for t in todos), total=len(todos))
+        if 0 <= now - s.get("last", 0) < PROGRESS_EVERY:
+            return None
+        s["last"] = now
+        return "update", s["started"]
+
+    todo = progress_state(name, change)
+    if todo:
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), "--progress", todo[0], name, str(todo[1])], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def progress_send(state, name, started):
+    """The detached sender. One at a time per session, and the state is checked again right before each request, so
+    nothing of a turn is sent after its end. (started, seq) only grows, for a phone that gets them out of order."""
+    def change(s):
+        if s.get("started") != started or s.get("ended") != (state == "end"):
+            return None
+        if state == "start":
+            s["open"] = True
+        elif not s.get("open"):
+            return None
+        s["seq"] = s.get("seq", 0) + 1
+        return {"kind": "progress", "state": state, "session": name, "done": str(s["done"]), "total": str(s["total"]),
+                "started": str(started), "seq": str(s["seq"])}
+
+    def closed(s):
+        if s.get("started") == started:
+            s["open"] = False
+
+    with open(os.path.join(PROGRESS_DIR, name + ".send"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for wait in (3, 10, 0) if state == "end" else (0,):  # a lost end would leave the phone showing a running turn
+            try:
+                n = send_data(lambda: progress_state(name, change), "NORMAL" if state == "update" else "HIGH")
+            except Exception:
+                n = 0
+            if n is None:
+                return
+            if n:
+                if state == "end":
+                    progress_state(name, closed)
+                return
+            time.sleep(wait)
+
+
 def main():
     if "--setup" in sys.argv:
         try:
@@ -162,10 +263,23 @@ def main():
         if text and NAME_RE.match(name) and category_on("action"):
             send(text[0] % name, text[1] % name, "alerts", name, kind)
         return
+    if "--briefing" in sys.argv:
+        b = json.load(sys.stdin)
+        print(json.dumps({"sent": send(str(b["title"])[:200], str(b["body"])[:500], "finished", "", "briefing")}))
+        return
+    if "--progress" in sys.argv:
+        state, name, started = sys.argv[2:5]
+        progress_send(state, name, int(started))
+        return
     ev = json.load(sys.stdin)
     name = session_name()
     if not name:  # not a tmux session (a headless worker, say): nobody to tell
         return
+    if ev.get("hook_event_name") in ("UserPromptSubmit", "PostToolUse", "Stop"):
+        try:
+            progress_hook(ev, name)
+        except Exception:  # never in the way of the "finished" alert below
+            if os.environ.get("CLAUDE_PUSH_DEBUG"): raise
     if ev.get("hook_event_name") == "Notification":
         if ev.get("notification_type") == "idle_prompt":  # the Stop alert already covered it
             return
@@ -187,6 +301,6 @@ if __name__ == "__main__":
         main()
     except Exception as e:  # never break the hook
         if os.environ.get("CLAUDE_PUSH_DEBUG"): raise
-        if "--test" in sys.argv:
+        if "--test" in sys.argv or "--briefing" in sys.argv:
             print(json.dumps({"sent": 0, "error": str(e)[:200]}))
     sys.exit(0)

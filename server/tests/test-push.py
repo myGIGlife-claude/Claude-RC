@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Self-check for claude-push against a local fake Google (token + FCM endpoints)."""
-import http.server, json, os, subprocess, sys, tempfile, threading
+import http.server, json, os, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PUSH = os.path.join(os.path.dirname(HERE), "claude-push")
 sent = []
 created = []
+gate = threading.Event(); gate.set()   # cleared = Google hangs
+fail = [0]   # how many sends to refuse
 tokens_file = None
 
 
@@ -29,6 +31,10 @@ class H(http.server.BaseHTTPRequestHandler):
             out = json.dumps({"access_token": "tok"}).encode()
         else:
             assert self.headers["Authorization"] == "Bearer tok"
+            gate.wait(60)
+            if fail[0]:
+                fail[0] -= 1
+                self.send_response(503); self.end_headers(); return
             m = json.loads(body)["message"]
             if m["token"] == "dead":
                 self.send_response(404); self.end_headers()
@@ -129,6 +135,92 @@ run(ev={"hook_event_name": "Notification", "notification_type": "permission_prom
 run("--alert", "qchat", "question"); assert not sent, "action off: queue alert silent too"
 assert json.loads(run("--test"))["sent"] == 1, "test push ignores categories"
 os.remove(os.path.join(off, "action"))
+# Morning briefing: title and body come on stdin.
+assert json.loads(run("--briefing", ev={"title": "Morning briefing", "body": "2 tasks done"})) == {"sent": 1}
+assert sent[0]["data"] == {"title": "Morning briefing", "body": "2 tasks done", "channel": "finished", "session": "", "kind": "briefing"}, sent
+
+# Live progress: hooks return at once and print nothing; a detached copy sends.
+pdir = os.path.join(cfg, "push-progress"); on = os.path.join(pdir, "on"); pstate = os.path.join(pdir, "demo.json")
+PROMPT = {"hook_event_name": "UserPromptSubmit", "prompt": "SECRETWORD"}
+STOP = {"hook_event_name": "Stop"}
+FIELDS = {"kind", "state", "session", "done", "total", "started", "seq"}
+
+
+def todos(done, total, **more):
+    items = [{"content": "SECRETWORD", "activeForm": "SECRETWORD", "status": "completed" if i < done else "pending"} for i in range(total)]
+    return dict({"hook_event_name": "PostToolUse", "tool_name": "TodoWrite", "tool_input": {"todos": items}}, **more)
+
+
+def hook(ev):
+    """Run a hook without clearing `sent`: no output, back at once whatever Google does."""
+    t = time.time()
+    r = subprocess.run([sys.executable, PUSH], input=json.dumps(ev), capture_output=True, text=True, env=env)
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", ""), r
+    assert time.time() - t < 8, "the hook waited for the send"   # with the gate shut a send takes 10 s (its timeout)
+
+
+def states():
+    return [m["data"]["state"] for m in sent]
+
+
+def wait_states(want):
+    end = time.time() + 40
+    while states() != want and time.time() < end:
+        time.sleep(0.05)
+    assert states() == want, (want, sent)
+
+
+def settle():
+    """Wait until no detached sender is left (they hold no pipe of ours, so look for the process)."""
+    end = time.time() + 30
+    while subprocess.run(["pgrep", "-f", PUSH + " --progress"], capture_output=True).returncode == 0 and time.time() < end:
+        time.sleep(0.05)
+
+
+def edit(**kv):
+    s = json.load(open(pstate)); s.update(kv); json.dump(s, open(pstate, "w"))
+
+
+del sent[:]
+hook(PROMPT); hook(todos(1, 3)); hook(STOP); settle()
+assert not sent and not os.path.exists(pstate), "off: nothing sent or kept"
+os.makedirs(pdir, exist_ok=True); open(on, "w").close()
+hook(todos(1, 3)); hook(STOP); settle(); assert not sent, "no start seen: no update, no end"
+hook(PROMPT); wait_states(["start"])
+hook(todos(1, 3)); wait_states(["start", "update"]); settle(); edit(last=int(time.time()))
+hook(todos(2, 3)); hook({"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {}}); hook(todos(9, 9, agent_id="a1")); settle()
+assert states() == ["start", "update"], "one update per 20 s, TodoWrite of the main chat only"
+edit(last=int(time.time()) - 21)
+hook(todos(2, 4)); wait_states(["start", "update", "update"]); settle(); edit(last=int(time.time()))
+hook(todos(4, 4)); hook(STOP); wait_states(["start", "update", "update", "end"])
+d = [m["data"] for m in sent]
+assert all(set(x) == FIELDS and x["kind"] == "progress" and x["session"] == "demo" and all(isinstance(v, str) for v in x.values()) for x in d), d
+assert [(x["done"], x["total"]) for x in d] == [("0", "0"), ("1", "3"), ("2", "4"), ("4", "4")], "the end carries the newest counts"
+assert len({x["started"] for x in d}) == 1 and [int(x["seq"]) for x in d] == sorted({int(x["seq"]) for x in d}), "ordered by seq"
+assert [m["android"]["priority"] for m in sent] == ["HIGH", "NORMAL", "NORMAL", "HIGH"], sent
+assert "SECRETWORD" not in json.dumps(sent) + open(pstate).read(), "counts only, never text"
+settle(); hook(STOP); settle(); assert len(sent) == 4, "one end per start"
+# Google is slow: the hooks still return at once, a turn that ends meanwhile gets nothing after its end.
+del sent[:]
+hook(PROMPT); wait_states(["start"]); settle(); edit(last=0); gate.clear()
+hook(todos(1, 2)); hook(STOP); gate.set(); settle()
+assert states() in (["start", "end"], ["start", "update", "end"]), sent
+del sent[:]; gate.clear()
+hook(PROMPT); hook(STOP); gate.set(); settle()
+assert states() in ([], ["start", "end"]), "never a start without an end"
+# A new prompt before the old turn's end went out: the newer `started` wins.
+del sent[:]
+hook(PROMPT); wait_states(["start"]); hook(PROMPT); wait_states(["start", "start"])
+assert int(sent[1]["data"]["started"]) > int(sent[0]["data"]["started"]), sent
+# Switched off in mid-turn: the end still goes out, then nothing more. The finished switch is off all along.
+os.remove(on); hook(todos(1, 1)); hook(STOP); wait_states(["start", "start", "end"])
+settle(); hook(PROMPT); hook(STOP); settle(); assert len(sent) == 3, "off again"
+# The end is tried again when Google fails.
+open(on, "w").close(); del sent[:]
+hook(PROMPT); wait_states(["start"]); fail[0] = 1
+hook(STOP); wait_states(["start", "end"]); settle(); assert fail[0] == 0
+assert json.load(open(pstate))["open"] is False
+os.remove(on)
 env.pop("TMUX_PANE")
 run(ev={"hook_event_name": "Notification"})
 assert not sent, "outside tmux: silent"
