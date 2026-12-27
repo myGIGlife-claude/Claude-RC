@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -872,16 +873,21 @@ private fun AwsLogin(vm: MainViewModel, busy: Boolean) {
 /**
  * Full-screen dialogs only get the keyboard's insets once they change, so a keyboard that opens
  * with the dialog (tap in the box) can first sit over the bottom. Resize the window for it and
- * re-send the insets whenever the keyboard shows or hides.
+ * re-send the insets whenever the keyboard shows or hides. A dialog window also has its own status and
+ * navigation bar icons: dark on a light page, light on a [dark] one.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun DialogKeyboardFix() {
+internal fun DialogKeyboardFix(dark: Boolean = MaterialTheme.colorScheme.background.luminance() < 0.5f) {
     val view = androidx.compose.ui.platform.LocalView.current
     val window = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
     val imeVisible = WindowInsets.isImeVisible
     androidx.compose.runtime.SideEffect {
         window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }?.apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
     }
     androidx.compose.runtime.LaunchedEffect(imeVisible) { androidx.core.view.ViewCompat.requestApplyInsets(view) }
 }

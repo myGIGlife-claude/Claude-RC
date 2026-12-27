@@ -92,6 +92,7 @@ fun BriefingScreen(vm: MainViewModel) {
     val ui by vm.briefing.ui.collectAsStateWithLifecycle()
     if (!ui.open) return
     Dialog(onDismissRequest = { vm.briefing.close() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        DialogKeyboardFix()
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             BriefingContent(ui, onClose = { vm.briefing.close() }, onRefresh = { vm.briefing.refresh() }, onShown = { vm.briefing.shown() })
         }
