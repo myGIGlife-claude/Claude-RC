@@ -17,7 +17,7 @@ set -uo pipefail
 # and tokens in Claude's settings env, 11 = custom API keys, 12 = Google Play,
 # 13 = Android signing keys, 14 = YouTube, 15 = mcp/plugins/disconnect and
 # session previews, 16 = in-app chat (PIN), 17 = chat uploads + chat log,
-# 18 = MCP sign-in, 19 = repo delete/rename/visibility, 20 = doctor-start, 21 = chat-file, 22 = chat mode, 23 = chat model, 24 = chat questions, 25 = team, 26 = cluster (accounts + usage), 27 = per-chat workers, 32 = cluster-config (per-chat parallel tasks, hand back to main near the 5 h limit), 30 = push (push-config/-register/-session/-test, sessions.push_done), 33 = skills-update, 34 = migrate (migrate-plan/-keygen/-authorize/-send/-passphrase/-status/-restore), 35 = migrate verify/user/signout/reboot (migrate-sudo-check/-create-user/-verify/-signout-old/-reboot), 36 = migrate-clone + a login key and apt tools in migrate-create-user, 37 = worker kinds (worker-add <name> [claude|codex|gemini], kind in worker-list/cluster; Gemini signs in with worker-set-key), 38 = set-secret-file, _FILE/_CREDENTIALS endings, 39 = hosts (host-list/-probe/-add/-test/-remove/-session/-attach), 40 = host-keygen, auth generated, 41 = host-harden, 42 = host-keyimport, 43 = Google Drive backup (drive-login-start/-poll, drive-status/-passphrase/-backup/-backup-status/-list/-delete/-schedule/-logout/-restore)., 44 = host-authorize, 45 = host-key-export, 46 = knowledge-status/-schedule/-refresh, 47 = General chat (general-list/-new/-open/-rename/-stop/-delete, sessions general/chat_id), 50 = grok worker kind, 51 = grok account sign-in (device code; worker-login-cancel), 52 = gemini account sign-in, fail-fast quota errors, 53 = starred-chat queue (queue-status/-on/-off/-star/-log, sessions.starred), 54 = worker-rename, 55 = inbox (inbox, inbox-dismiss), 56 = no chat PIN, 58 = copy between servers (copy-list/-keygen/-authorize/-probe/-send/-status/-apply/-cancel), 59 = activity view (tool details, todos, chat-changes), 60 = push categories + notify-once (push-categories/-category/-notify-once), 61 = chat-fork + session-worktree, 62 = project files + chat search (files-list/-read/-write/-search, chats-search)
+# 18 = MCP sign-in, 19 = repo delete/rename/visibility, 20 = doctor-start, 21 = chat-file, 22 = chat mode, 23 = chat model, 24 = chat questions, 25 = team, 26 = cluster (accounts + usage), 27 = per-chat workers, 32 = cluster-config (per-chat parallel tasks, hand back to main near the 5 h limit), 30 = push (push-config/-register/-session/-test, sessions.push_done), 33 = skills-update, 34 = migrate (migrate-plan/-keygen/-authorize/-send/-passphrase/-status/-restore), 35 = migrate verify/user/signout/reboot (migrate-sudo-check/-create-user/-verify/-signout-old/-reboot), 36 = migrate-clone + a login key and apt tools in migrate-create-user, 37 = worker kinds (worker-add <name> [claude|codex|gemini], kind in worker-list/cluster; Gemini signs in with worker-set-key), 38 = set-secret-file, _FILE/_CREDENTIALS endings, 39 = hosts (host-list/-probe/-add/-test/-remove/-session/-attach), 40 = host-keygen, auth generated, 41 = host-harden, 42 = host-keyimport, 43 = Google Drive backup (drive-login-start/-poll, drive-status/-passphrase/-backup/-backup-status/-list/-delete/-schedule/-logout/-restore)., 44 = host-authorize, 45 = host-key-export, 46 = knowledge-status/-schedule/-refresh, 47 = General chat (general-list/-new/-open/-rename/-stop/-delete, sessions general/chat_id), 50 = grok worker kind, 51 = grok account sign-in (device code; worker-login-cancel), 52 = gemini account sign-in, fail-fast quota errors, 53 = starred-chat queue (queue-status/-on/-off/-star/-log, sessions.starred), 54 = worker-rename, 55 = inbox (inbox, inbox-dismiss), 56 = no chat PIN, 58 = copy between servers (copy-list/-keygen/-authorize/-probe/-send/-status/-apply/-cancel), 59 = activity view (tool details, todos, chat-changes), 60 = push categories + notify-once (push-categories/-category/-notify-once), 61 = chat-fork + session-worktree, 62 = project files + chat search (files-list/-read/-write/-search, chats-search), briefing (briefing/-schedule), live progress (progress-push)
 # Bump when the app starts needing a new server feature.
 SCRIPT_API=62
 CLAUDERC_REPO="${CLAUDERC_REPO:-myGIGlife-claude/Claude-RC}"
@@ -3210,7 +3210,7 @@ ensure_env_hook_locked() {
 }
 
 # ensure_push_hook: run claude-push when a session asks something (Notification)
-# or finishes (Stop). Added once, found again by the command; never touches a
+# or finishes (Stop), and for live progress (UserPromptSubmit, TodoWrite). Added once, found again by the command; never touches a
 # settings file we can't parse. Applies when a session (re)starts.
 ensure_push_hook() {
   local f="$HOME/.claude/settings.json" bin="$HOME/.local/bin/claude-push" tmp
@@ -3218,9 +3218,9 @@ ensure_push_hook() {
   jq -e . "$f" >/dev/null 2>&1 || return 0
   tmp="$(mktemp "$f.XXXXXX")" || return 0
   jq --arg c "$bin" '
-    reduce ("Notification", "Stop") as $e (.;
+    reduce ("Notification", "Stop", "UserPromptSubmit", "PostToolUse") as $e (.;
       if ([.hooks[$e][]?.hooks[]?.command] | index($c)) then .
-      else .hooks[$e] = ((.hooks[$e] // []) + [{hooks:[{type:"command", command:$c}]}]) end)' "$f" >"$tmp" &&
+      else .hooks[$e] = ((.hooks[$e] // []) + [(if $e == "PostToolUse" then {matcher:"TodoWrite"} else {} end) + {hooks:[{type:"command", command:$c}]}]) end)' "$f" >"$tmp" &&
     { cmp -s "$tmp" "$f" || { chmod 600 "$tmp"; mv "$tmp" "$f"; }; }
   rm -f "$tmp"
 }
@@ -6059,6 +6059,193 @@ do_chat_log() {
 }
 
 # ======================================================================
+# Morning briefing and live progress (SCRIPT_API 62; docs/tools-design.md, docs/ultimate-design.md section 2)
+# State in $BRIEFING_DIR (700, files 600): last = when the owner last saw a briefing, schedule.json = {time, tz, from}
+# (from = the first local day to send on), sent = "<local day> ok" or "<local day> <tries so far>".
+# ======================================================================
+BRIEFING_DIR="$LAUNCHER_CONFIG_DIR/briefing"
+BRIEFING_CRON_MARK="# clauderc-briefing"
+BRIEFING_TRIES=6                                     # pushes no phone took, per day (one try per 5-minute tick)
+PROGRESS_ON="$LAUNCHER_CONFIG_DIR/push-progress/on"  # exists = live progress pushes on (read by claude-push, which keeps its state next to it)
+
+briefing_init() { mkdir -p "$BRIEFING_DIR" && chmod 700 "$BRIEFING_DIR"; }
+
+# The parts of a briefing: each prints one JSON value and runs in its own background subshell, so a broken one costs only its own field.
+briefing_sessions() {
+  sessions_list_json | jq -c '{total:length, working:(map(select(.busy and (.waiting | not))) | length), waiting:(map(select(.waiting)) | length)}
+    | . + {idle:(.total - .working - .waiting)}'
+}
+
+# Counts from the queue log since $1 (now = $2). limited_min: minutes between "limited" and "resumed" (or "off") in that time.
+briefing_queue() {
+  { cat "$QUEUE_DIR/log.1" "$QUEUE_DIR/log" 2>/dev/null || true; } |
+    jq -Rnc --argjson since "$1" --argjson now "$2" --argjson on "$(queue_conf | jq -c '.enabled == true')" '
+      def after($t): [$t, $since] | max;
+      reduce (inputs | split("\t") | select(length >= 3) | {t:(.[0] | try fromdateiso8601 catch null), s:.[1], e:.[2]} | select(.t != null and .t <= $now)) as $l
+        ({done:0, questions:0, per:{}, lim:null, sec:0};
+         if $l.e == "limited" then .lim = (.lim // $l.t)
+         elif ($l.e == "resumed" or $l.e == "off") and .lim != null then .sec += ([$l.t - after(.lim), 0] | max) | .lim = null
+         elif $l.t < $since then .
+         elif $l.e == "done" then .done += 1 | .per[$l.s] += 1
+         elif $l.e == "question" then .questions += 1
+         else . end)
+      | (if .lim != null then .sec += ($now - after(.lim)) else . end)
+      | {enabled:$on, done, questions, limited_min:(.sec / 60 | floor), per_chat:(.per | to_entries | map({session:.key, done:.value}) | sort_by(-.done))}'
+}
+
+# {repo, commits, subjects} per project folder. Local branches of the main folder only: they include its worktrees' commits.
+briefing_repos() {
+  local d slug n seen=" "
+  for d in "$PROJECTS_DIR"/*/; do
+    d="${d%/}"
+    [[ -d "$d/.git" ]] || continue
+    slug="$(origin_slug "$d")"; [[ "$slug" =~ $REPO_RE ]] || slug="${d##*/}"
+    [[ "$seen" != *" $slug "* ]] || continue
+    seen+="$slug "
+    n="$(t 10 git -C "$d" rev-list --count --since="@$1" HEAD --branches 2>/dev/null </dev/null)"
+    [[ "$n" =~ ^[0-9]+$ ]] || n=0   # an empty or broken repo
+    { ((n == 0)) || t 10 git -C "$d" log --since="@$1" --format=%s -n 3 HEAD --branches 2>/dev/null </dev/null || true; } |
+      jq -Rnc --arg r "$slug" --argjson n "$n" '{repo:$r, commits:$n, subjects:[inputs | gsub("[[:cntrl:]]"; "") | .[0:80]]}'
+  done | jq -sc .
+}
+
+briefing_usage() {
+  QNOW="$1"; queue_usage   # the shared cache (it refreshes itself, rate-limited); numbers older than 30 minutes are dropped
+  jq -cn --arg f "$QFIVE" --arg s "$QSEVEN" --arg fr "$QFIVE_R" --arg sr "$QSEVEN_R" 'def v: if . == "" then null else . end;
+    {five:($f | tonumber? // null), seven:($s | tonumber? // null), five_resets:($fr | v), seven_resets:($sr | v)}'
+}
+
+briefing_health() {
+  local f ok=true k="" dr=""
+  for f in "$HOME/claude-setup.sh" "$HOME/bin/claude-launcher-api" "$HOME/.local/bin/claude-backup" "$HOME/.local/bin/clauderc-team" "$HOME/.local/bin/claude-push"; do
+    [[ -x "$f" ]] || ok=false
+  done
+  k="$(head -n 1 "$LAUNCHER_CONFIG_DIR/knowledge/VERSION" 2>/dev/null)"
+  if [[ "$k" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then k="$(date -d "$k" +%s 2>/dev/null)"; else k=""; fi
+  dr="$(jq -r '.time // empty' "$DRIVE_LAST" 2>/dev/null)"
+  [[ -z "$dr" ]] || dr="$(date -d "$dr" +%s 2>/dev/null)"
+  jq -cn --argjson now "$1" --argjson ok "$ok" --arg k "$k" --arg dr "$dr" \
+    --arg disk "$(df -P "$HOME" 2>/dev/null | awk 'NR == 2 {print 100 - $5}')" --arg load "$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)" \
+    --arg up "$(awk '{print int($1 / 86400)}' /proc/uptime 2>/dev/null)" '
+    def num: tonumber? // null;
+    def age: num | if . == null then null else ([($now - .) / 86400 | floor, 0] | max) end;
+    {disk_free_pct:($disk | num), load1:($load | num), uptime_days:($up | num), scripts_ok:$ok, knowledge_age_days:($k | age), drive_backup_age_days:($dr | age)}'
+}
+
+# briefing_part <file> <default>: what that part wrote, or the default when it failed.
+briefing_part() { jq -ec 'objects, arrays' "$1" 2>/dev/null || printf '%s' "$2"; }
+
+# briefing_json <now>: the whole briefing; names, counts, times and commit subjects, never chat text.
+briefing_json() {
+  local now="$1" since tmp rc=0 nousage='{"five":null,"seven":null,"five_resets":null,"seven_resets":null}'
+  since="$(cat "$BRIEFING_DIR/last" 2>/dev/null)"
+  [[ "$since" =~ ^[1-9][0-9]{0,10}$ ]] && ((since <= now)) || since=$((now - 86400))
+  tmp="$(mktemp -d)" || return 1
+  ( briefing_sessions ) >"$tmp/sessions" 2>/dev/null &
+  ( briefing_queue "$since" "$now" ) >"$tmp/queue" 2>/dev/null &
+  ( briefing_repos "$since" ) >"$tmp/repos" 2>/dev/null &
+  ( briefing_usage "$now" ) >"$tmp/usage" 2>/dev/null &
+  ( briefing_health "$now" ) >"$tmp/health" 2>/dev/null &
+  ( do_inbox ) 3>"$tmp/inbox" >/dev/null 2>&1 &   # refreshes the gh cache when it is old; its answer (or error) lands in the file
+  wait
+  inbox_cache >"$tmp/gh"
+  jq -cn --argjson now "$now" --argjson since "$since" --slurpfile gh "$tmp/gh" \
+    --argjson s "$(briefing_part "$tmp/sessions" null)" --argjson q "$(briefing_part "$tmp/queue" null)" \
+    --argjson r "$(briefing_part "$tmp/repos" '[]')" --argjson h "$(briefing_part "$tmp/health" null)" \
+    --argjson u "$(briefing_part "$tmp/usage" "$nousage")" --argjson i "$(briefing_part "$tmp/inbox" null)" '
+    def n($c; $one; $many): if ($c // 0) > 0 then "\($c) \(if $c == 1 then $one else $many end)" else empty end;
+    ($gh[0] // {}) as $g | ($g.logins // {}) as $l
+    | [$r[] | ($g.repos[.repo]? // null) as $e
+       | . + {fails:($e.builds // [] | length), prs_ready:($e.prs // [] | length)}
+       | . + {build:(if $e == null then null elif .fails > 0 then "red" else "green" end)}
+       | select(.commits > 0 or .fails > 0 or .prs_ready > 0)] as $repos
+    | {since:$since, now:$now,
+       headline:([n($q.done; "task done"; "tasks done"), n($q.questions; "question"; "questions"), n($s.waiting; "chat waiting"; "chats waiting"),
+                  n($repos | map(.prs_ready) | add; "PR to merge"; "PRs to merge"), n($repos | map(.fails) | add; "build failed"; "builds failed")]
+                 | join(" · ") | if . == "" then "Nothing needs you" else . end),
+       sessions:$s, queue:$q, repos:($repos | map({repo, commits, subjects, build, prs_ready})), usage:$u,
+       health:(if $h == null then null else $h + {logins_failed:[(if $l.claude == false then "claude" else empty end), (if $l.github == false then "github" else empty end),
+         (($l.workers // {}) | to_entries[] | select(.value == false) | "worker:\(.key)")]} end),
+       inbox_count:($i.data.count? // null)}' || rc=1
+  rm -rf -- "$tmp"
+  return "$rc"
+}
+
+# briefing [--seen]: the briefing since the owner last saw one (default: 24 hours). --seen = it was shown, so the next one starts now.
+do_briefing() {
+  [[ $# -eq 0 || ( $# -eq 1 && "$1" == --seen ) ]] || bad_args "usage: briefing [--seen]"
+  local now="${CLAUDERC_NOW:-$(date +%s)}"
+  if [[ $# -eq 1 ]]; then
+    briefing_init && inbox_put "$BRIEFING_DIR/last" "$now" || api_err internal "Couldn't save that the briefing was seen."
+    api_ok "$(jq -cn --argjson t "$now" '{seen:$t}')"
+  fi
+  api_ok "$(briefing_json "$now")"
+}
+
+briefing_tz_ok() { [[ "$1" =~ ^[A-Za-z]+(/[A-Za-z0-9_+-]+){0,2}$ ]] && [[ "$1" == UTC || -f "/usr/share/zoneinfo/$1" ]]; }
+
+# briefing-schedule [<HH:MM> [tz] | off]: the daily push. No arguments = just answer {time, tz} (both null when off).
+# Without a tz: the saved one, else the server's. A time already past today starts tomorrow.
+do_briefing_schedule() {
+  local f="$BRIEFING_DIR/schedule.json" tz now day hm out
+  if [[ $# -eq 1 && "$1" == off ]]; then
+    rm -f "$f"
+    if command -v crontab >/dev/null 2>&1; then cron_line_set "$BRIEFING_CRON_MARK" off || api_err internal "Couldn't update your crontab."; fi
+  elif [[ $# -ge 1 && $# -le 2 && "$1" =~ ^([01][0-9]|2[0-3]):(00|15|30|45)$ ]]; then
+    tz="${2:-$(jq -r '.tz // empty' "$f" 2>/dev/null)}"
+    [[ -n "$tz" ]] || tz="$(readlink -f /etc/localtime 2>/dev/null | sed -n 's#.*/zoneinfo/##p')"
+    briefing_tz_ok "${tz:=UTC}" || api_err invalid_name "The server doesn't know that time zone."
+    need crontab
+    [[ "$SCRIPT_PATH" =~ ^/[A-Za-z0-9._/-]+$ ]] || api_err internal "The script's path can't go in a crontab line."
+    now="${CLAUDERC_NOW:-$(date +%s)}"
+    read -r day hm < <(TZ="$tz" date -d "@$now" '+%F %H:%M')
+    [[ "$hm" < "$1" ]] || day="$(date -d "$day +1 day" +%F)"
+    briefing_init && inbox_put "$f" "$(jq -cn --arg t "$1" --arg z "$tz" --arg d "$day" '{time:$t, tz:$z, from:$d}')" || api_err internal "Couldn't save the schedule."
+    cron_line_set "$BRIEFING_CRON_MARK" on "*/5 * * * * '$SCRIPT_PATH' --briefing-tick >/dev/null 2>&1 $BRIEFING_CRON_MARK" || api_err internal "Couldn't update your crontab."
+  elif [[ $# -ne 0 ]]; then
+    bad_args "usage: briefing-schedule [<HH:00|15|30|45> [time zone] | off]"
+  fi
+  out="$(jq -c '{time, tz}' "$f" 2>/dev/null)"
+  api_ok "${out:-$(jq -cn '{time:null, tz:null}')}"
+}
+
+# briefing_tick (cron, every 5 minutes): push the headline once per local day, at the first tick at or after the chosen time.
+# A push no phone took is tried again on the next ticks, BRIEFING_TRIES times in all.
+briefing_tick() {
+  exec 3>/dev/null </dev/null   # no caller to answer
+  local f="$BRIEFING_DIR/schedule.json" bin="$HOME/.local/bin/claude-push" now time tz from day hm sday="" tries=0 r
+  [[ -f "$f" && -x "$bin" ]] || return 0
+  exec 8>>"$BRIEFING_DIR/tick.lock"
+  flock -n 8 || return 0
+  now="${CLAUDERC_NOW:-$(date +%s)}"
+  read -r time tz from < <(jq -r '"\(.time) \(.tz) \(.from)"' "$f" 2>/dev/null)
+  briefing_tz_ok "${tz:-}" || return 0
+  read -r day hm < <(TZ="$tz" date -d "@$now" '+%F %H:%M')
+  [[ ! "$hm" < "$time" && ! "$day" < "$from" ]] || return 0
+  read -r sday tries < <(cat "$BRIEFING_DIR/sent" 2>/dev/null)
+  if [[ "$sday" != "$day" ]]; then tries=0; fi
+  [[ "$tries" =~ ^[0-9]$ ]] && ((tries < BRIEFING_TRIES)) || return 0   # "ok" = sent
+  inbox_put "$BRIEFING_DIR/sent" "$day $((tries + 1))" || return 0       # saved first: a crash can't make it push all day
+  r="$(briefing_json "$now" | jq -c '{title:"Morning briefing", body:.headline}' | timeout 90 "$bin" --briefing 2>/dev/null)"
+  if jq -e '.sent > 0' >/dev/null 2>&1 <<<"$r"; then inbox_put "$BRIEFING_DIR/sent" "$day ok"; fi
+}
+
+# progress-push [on|off]: live progress messages from Claude's hooks (start, todo counts, end). Off by default.
+do_progress_push() {
+  local on=false
+  case "$#:${1:-}" in
+    0:) ;;
+    1:on)
+      mkdir -p "${PROGRESS_ON%/*}" && chmod 700 "${PROGRESS_ON%/*}" && : >"$PROGRESS_ON" || api_err internal "Couldn't save the setting."
+      ensure_push_hook ;;
+    1:off) rm -f "$PROGRESS_ON" ;;
+    *) bad_args "usage: progress-push [on|off]" ;;
+  esac
+  [[ -e "$PROGRESS_ON" ]] && on=true
+  api_ok "$(jq -cn --argjson on "$on" '{on:$on}')"
+}
+
+# ======================================================================
 # Migrate: move this server's setup to another one (the contract is docs/migrate-design.md).
 # These actions touch only ~/.config/claude-launcher/migrate, ~/.local/state/claude-launcher/migrate,
 # ~/backups and the clauderc-migrate lines of ~/.ssh/authorized_keys. Passphrases live in mode-600
@@ -7643,6 +7830,9 @@ api_main() {
     files-write)         do_files_write "$@" ;;
     files-search)        do_files_search "$@" ;;
     chats-search)        do_chats_search "$@" ;;
+    briefing)            do_briefing "$@" ;;
+    briefing-schedule)   do_briefing_schedule "$@" ;;
+    progress-push)       do_progress_push "$@" ;;
     sessions)            [[ $# -eq 0 ]] || bad_args "sessions takes no arguments"; do_sessions ;;
     general-list)        do_general_list "$@" ;;
     general-new)         do_general_new "$@" ;;
@@ -7785,6 +7975,7 @@ main() {
     --migrate-worker) shift; migrate_worker "$@" ;;
     --drive-backup-run) shift; drive_backup_run "$@" ;;
     --queue-tick) queue_tick ;;
+    --briefing-tick) briefing_tick ;;
     --mcp-refresh) mcp_refresh_now ;;
     --version) echo "$SCRIPT_API" ;;
     -h | --help) sed -n '2,10p' "$SCRIPT_PATH" | sed 's/^# \{0,1\}//' ;;
