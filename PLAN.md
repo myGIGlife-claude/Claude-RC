@@ -1,10 +1,10 @@
-Last updated: 2026-12-27 04:00 UTC
+Last updated: 2026-12-27 06:40 UTC
 
 ## Goal
 cLaudeRC: an Android app plus server scripts to run, watch, chat with and manage Claude Code sessions on your own server from a phone.
 
 ## Current task
-Jonathan 2026-12-27: build N1-N6 (contract: docs/tools-design.md, SCRIPT_API 62). Branch protection on main is ON (secrets-scan, server, android; admins included). Next: server parts, then the app screens.
+N1-N6 built 2026-12-27 (server PR #289, installed; app PR #290). Tried on an emulator against a throwaway server: search, tables/colors, briefing, files (edit, conflict), web preview (live reload, outside app refused). Jonathan: Update now on every phone, then switch on Live progress and the daily briefing push and check one of each arrives (real pushes are untested).
 Audit fixes (11 findings) done 2026-12-24: PR #288 merged, server scripts installed (88e4edf), no session restarted. Jonathan: Update now.
 P0 parity done 2026-12-20 (PRs #273-#282, SCRIPT_API 61 installed). Jonathan: Update now, then try on the phone: effort/Fast, Camera, share into a chat, tool cards + todo chip + Changes, search/copy/unread dots, push switches + notify once, Fork / new worktree. Known: server test copy/restore jobs flake ("The job stopped unexpectedly") on CI now and then; fix next.
 Fix-all pass done 2026-11-28 (PRs #254-#266), server scripts installed (main b42a1b3+). Q3b real queue run passed 2026-11-28 (paused on the 7d limit, resumed 18:02, two chats took turns, each finished T1, "plan empty" ended them); test folders deleted, queue off.
@@ -16,12 +16,12 @@ Open:
 Orchestrator splits work into small tasks and picks the cheapest model that does each reliably: Haiku = simple, repetitive; Sonnet = standard build, refactor, tests, moderate debugging; Opus = architecture, hard debugging, ambiguous or system-wide, security design/review (Opus takes every top-tier task by default, Agent `model: opus` or `planner`); Fable 5.2 only when Opus failed or is clearly not enough (one-line reason). Same bug survives 2 fixes: go up one level. Orchestrator keeps review, integration and final verification (real build on CI, never "it compiles").
 
 ## Tasks (open work only; each has its model and why)
-- [ ] N1 Tables and colored code in replies. Check: unit tests, screenshot. Model: Sonnet (one file).
-- [ ] N2 Project file browser: list, read, search, edit. Check: server tests, open and save a file in the app. Model: Sonnet, Opus reviews the path checks.
-- [ ] N3 Search across all chats. Check: server tests, a hit opens its chat. Model: Sonnet.
-- [ ] N4 Morning briefing (screen + daily push). Check: server tests, a push arrives. Model: Sonnet.
-- [ ] N5 Live progress notification. Check: test-push.py, seen on a device. Model: Sonnet.
-- [ ] N6 Web preview of a dev server. Check: a real dev server opens in the app, other phone apps are refused. Model: Opus (security).
+- [x] N1 Tables and colored code in replies. Check: unit tests, screenshot. Model: Sonnet (one file).
+- [x] N2 Project file browser: list, read, search, edit. Check: server tests, open and save a file in the app. Model: Sonnet, Opus reviews the path checks.
+- [x] N3 Search across all chats. Check: server tests, a hit opens its chat. Model: Sonnet.
+- [x] N4 Morning briefing (screen + daily push). Check: server tests, a push arrives. Model: Sonnet.
+- [x] N5 Live progress notification. Check: test-push.py, seen on a device. Model: Sonnet.
+- [x] N6 Web preview of a dev server. Check: a real dev server opens in the app, other phone apps are refused. Model: Opus (security).
 - [x] P0 Parity with the official Claude app (Jonathan 2026-12-19: "add all the features missing from the Claude app"). Gap list from official docs (code.claude.com/docs/en/mobile, /remote-control) vs our app:
   - [x] P1 Effort picker (/effort low|medium|high|max) + Fast toggle (/fast) in ChatControlsSheet. Check: buttons send the commands. Model: orchestrator (small).
   - [x] P2 (mic dropped by Jonathan 2026-12-19, it was removed on purpose in Oct) camera photo in the paperclip menu. Check: CI build, unit test of text merge. Model: Sonnet worker.
