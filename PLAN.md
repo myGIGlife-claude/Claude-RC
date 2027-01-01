@@ -1,4 +1,4 @@
-Last updated: 2026-12-27 06:40 UTC
+Last updated: 2027-01-01 01:50 UTC
 
 ## Goal
 cLaudeRC: an Android app plus server scripts to run, watch, chat with and manage Claude Code sessions on your own server from a phone.
@@ -12,8 +12,8 @@ Open:
 - Jonathan: Update now and check the release opens/connects (Gradle bump #241); Gemini worker needs an API key (Google ended personal sign-in); re-enable Drive backup / knowledge schedules if used (cron was missing until 2026-11-28); a real Copy between two servers once a second server is on SCRIPT_API 58.
 - Old AWS server (Lightsail ai_paradise) STOPPED, not deleted, until Jonathan confirms everything works.
 
-## Model rule (Jonathan, 2026-11-16, master rule in ~/.claude/CLAUDE.md)
-Orchestrator splits work into small tasks and picks the cheapest model that does each reliably: Haiku = simple, repetitive; Sonnet = standard build, refactor, tests, moderate debugging; Opus = architecture, hard debugging, ambiguous or system-wide, security design/review (Opus takes every top-tier task by default, Agent `model: opus` or `planner`); Fable 5.2 only when Opus failed or is clearly not enough (one-line reason). Same bug survives 2 fixes: go up one level. Orchestrator keeps review, integration and final verification (real build on CI, never "it compiles").
+## Model rule
+The master rule is "Models and delegation" in ~/.claude/CLAUDE.md; it isn't repeated here.
 
 ## Tasks (open work only; each has its model and why)
 - [x] N1 Tables and colored code in replies. Check: unit tests, screenshot. Model: Sonnet (one file).
@@ -58,6 +58,8 @@ Orchestrator splits work into small tasks and picks the cheapest model that does
 - [ ] Decisions: Grok video (blocked by zero data retention even with an R2 bucket; the Antigravity worker was advised against, consumer-terms risk) drop or pursue; Gemini free tier is 20 requests a day, so use a paid key or accept fail-fast; GitHub token with `delete_repo` if repo delete is wanted; claude-mem via OmniRoute (offered, undecided).
 
 ## Decisions
+- 2027-01-01: Jonathan: app builds (APK, AAB, IPA, Gradle tests) run only on GitHub Actions, in every project. Global rule plus deny rules in settings.json.
+- 2027-01-01: Instructions checked against the official Opus 5.6 and Claude Code guidance: project notes split into path-scoped `.claude/rules/`, knowledge rule loads skills only when needed.
 - 2026-12-27: Branch protection on main, OK'd by Jonathan: three required checks, admins included, no force push or delete. PLAN edits go through a PR too.
 - 2026-12-24: the Dec 24 reset emptied the autostart list; #284 was only a guard. The list is now written beside itself and synced before the rename, and restore reads it before the network wait. Root cause inferred, not reproduced.
 - 2026-11-16: Default model is Opus (settings.json), Fable via /model or Agent model only when Opus is not enough; the task breakdown is shown and work starts without waiting; PLAN.md stays the only task list (not the claude-mem list). Master CLAUDE.md replaced by Fable's reviewed version; "ask first" tools (DNS, mail, OVH, X posts) now need approval each time.
