@@ -65,6 +65,10 @@ import life.mygig.clauderc.api.QueueChip
 import life.mygig.clauderc.api.Session
 import life.mygig.clauderc.api.TOOLS_MIN_SCRIPT_API
 import life.mygig.clauderc.api.queueChip
+import life.mygig.clauderc.api.restartAllLabel
+import life.mygig.clauderc.api.restartAllTitle
+import life.mygig.clauderc.api.restartAllTone
+import life.mygig.clauderc.api.RestartAllStatus
 import life.mygig.clauderc.ui.LocalAppLock
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -134,6 +138,7 @@ private fun CodeSessions(vm: MainViewModel) {
     val st by vm.status.collectAsStateWithLifecycle()
     val queueOn = vm.queue.supported()   // reads st below, so a status refresh recomposes it
     val previewOn = vm.preview.supported()
+    val saveRestart by vm.saveRestart.status.collectAsStateWithLifecycle()
     val queueStatus by vm.queue.status.collectAsStateWithLifecycle()
     val queueStates = remember(queueStatus) { queueStatus?.chats.orEmpty().associateBy { it.session } }
 
@@ -143,7 +148,8 @@ private fun CodeSessions(vm: MainViewModel) {
         while (foreground) {
             vm.refreshSessions()
             vm.queue.refresh()
-            delay(15_000)
+            vm.saveRestart.refresh()
+            delay(if (vm.saveRestart.status.value?.running == true) 5_000 else 15_000)
         }
     }
 
@@ -157,13 +163,14 @@ private fun CodeSessions(vm: MainViewModel) {
             if (st != null && vm.briefing.supported()) item { BriefingRow(vm) }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (sessions.size > 1) QuietChip("Restart all") { confirmRestartAll = true }
+                    if (sessions.size > 1 && saveRestart?.running != true) QuietChip("Restart all") { confirmRestartAll = true }
                     // A shell on the server: only offered when App lock guards the app.
                     if (settings?.appLock == true) {
                         QuietChip(if (narrow) ">_ Run" else ">_ Run a command") { scope.launch { if (appLock?.unlock("Run a command on the server") != false) vm.showRun(true) } }
                     }
                 }
             }
+            saveRestart?.let { job -> item { SaveRestartCard(job) { vm.saveRestart.dismiss() } } }
             if (sessions.isEmpty()) item {
                 if (refreshing) {
                     Text("Loading…")
@@ -217,7 +224,26 @@ private fun CodeSessions(vm: MainViewModel) {
     val chatOpen by vm.chats.chatSession.collectAsStateWithLifecycle()
     if (chatOpen == null) QueueDialogs(vm)   // the open chat shows its own
 
-    if (confirmRestartAll) {
+    if (confirmRestartAll && vm.saveRestart.supported()) {
+        AlertDialog(
+            onDismissRequest = { confirmRestartAll = false },
+            title = { Text("Restart all sessions?") },
+            text = {
+                Text(
+                    "Save and restart tells every Code chat that a restart is coming, gives each up to 10 minutes to save its place, then restarts it and lets it go on. " +
+                        "Chats with a question for you, or that don't finish in time, are left alone. You can close the app meanwhile.\n\n" +
+                        "Restart now doesn't tell them; chats where Claude is working are skipped. Each chat keeps its conversation either way.",
+                )
+            },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    TextButton(onClick = { confirmRestartAll = false; vm.saveRestart.start() }) { Text("Save and restart") }
+                    TextButton(onClick = { confirmRestartAll = false; vm.restartAll() }) { Text("Restart now") }
+                    TextButton(onClick = { confirmRestartAll = false }) { Text("Cancel") }
+                }
+            },
+        )
+    } else if (confirmRestartAll) {
         AlertDialog(
             onDismissRequest = { confirmRestartAll = false },
             title = { Text("Restart all sessions?") },
@@ -252,6 +278,25 @@ private fun CodeSessions(vm: MainViewModel) {
             confirmButton = { TextButton(onClick = { confirmStop = null; vm.stopProject(s.name) }) { Text("Stop") } },
             dismissButton = { TextButton(onClick = { confirmStop = null }) { Text("Cancel") } },
         )
+    }
+}
+
+/** How far "Save and restart" is, chat by chat; stays until dismissed once it has ended. */
+@Composable
+private fun SaveRestartCard(job: RestartAllStatus, onDismiss: () -> Unit) {
+    CalmGroup {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(restartAllTitle(job), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                if (!job.running) TextButton(onClick = onDismiss) { Text("Dismiss") }
+            }
+            job.sessions.forEach { s ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusDot(restartAllTone(s.state).health())
+                    Text("${s.session}: ${restartAllLabel(s.state)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
     }
 }
 

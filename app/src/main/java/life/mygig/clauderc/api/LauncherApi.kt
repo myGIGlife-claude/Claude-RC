@@ -200,6 +200,9 @@ class LauncherApi(
         requireName(project)
         return call("restart $project" + if (force) " --force" else "", timeoutMs = 120_000)
     }
+    /** Save and restart (check [SAVE_RESTART_MIN_SCRIPT_API] first): the server does the waiting, this answers at once. */
+    suspend fun restartAllStart(): RestartAllStatus = call("restart-all-start")
+    suspend fun restartAllStatus(): RestartAllStatus = call("restart-all-status")
     /** `claude <args>` from the Command Center's allowlist; args go on stdin. */
     suspend fun claudeCmd(args: String): RunResult = call("claude-cmd", stdin = args.trim(), timeoutMs = 330_000)
     /** Installs a CLI on the server; [sudoPassword] only for installs that need root (docker). */

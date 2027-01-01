@@ -70,6 +70,7 @@ import life.mygig.clauderc.ui.vm.GeneralChatsController
 import life.mygig.clauderc.ui.vm.PreviewController
 import life.mygig.clauderc.ui.vm.PushController
 import life.mygig.clauderc.ui.vm.QueueController
+import life.mygig.clauderc.ui.vm.RestartAllController
 import life.mygig.clauderc.ui.vm.ServicesController
 import life.mygig.clauderc.ui.vm.SharePayload
 import life.mygig.clauderc.ui.vm.appendToDraft
@@ -153,6 +154,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val general = GeneralChatsController(api, tools, { _status.value?.scriptApi }, { chats.openChat(it) }) { refreshSessions() }
     /** Auto-continue queue: kill switch, stars, log (docs/queue-design.md). */
     val queue = QueueController(api, tools, { _status.value?.scriptApi ?: 0 }) { edit -> _sessions.value = edit(_sessions.value) }
+    /** "Save and restart" of all Code chats. */
+    val saveRestart = RestartAllController(api, tools) { _status.value?.scriptApi ?: 0 }
     /** Project files: browser, search, viewer and editor (docs/tools-design.md). */
     val files = FilesController(api, tools)
     /** Search across all chats, from the Sessions screen. */
@@ -928,6 +931,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         connections.clearServerState()
         general.clearServerState()
         queue.clearServerState()
+        saveRestart.clearServerState()
         files.clearServerState()
         chatsSearch.clearServerState()
         briefing.clearServerState()

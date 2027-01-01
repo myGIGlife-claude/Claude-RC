@@ -27,6 +27,7 @@ case "$1 ${2:-}" in
       read -r a
       [[ "$a" == y ]] && touch "$S/rc_enabled"
     fi
+    [[ -f "$S/show_box" ]] && printf '──────────\n❯ \n'   # Claude's input box
     exec sleep 1000 ;;
   "doctor ") printf '\033[1mNo installation issues found.\033[0m\n' ;;
   "plugin list")

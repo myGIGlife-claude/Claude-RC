@@ -1,9 +1,10 @@
-Last updated: 2027-01-01 01:50 UTC
+Last updated: 2027-01-01 02:00 UTC
 
 ## Goal
 cLaudeRC: an Android app plus server scripts to run, watch, chat with and manage Claude Code sessions on your own server from a phone.
 
 ## Current task
+Save and restart (Jonathan 2027-01-01, branch feat/save-and-restart): server + app built, server tests green. Next: PR on green CI, merge, main build green, self-update the server. Jonathan: Update now, then Sessions > Restart all > Save and restart (first real run).
 N1-N6 built 2026-12-27 (server PR #289, installed; app PR #290). Tried on an emulator against a throwaway server: search, tables/colors, briefing, files (edit, conflict), web preview (live reload, outside app refused). Jonathan: Update now on every phone, then switch on Live progress and the daily briefing push and check one of each arrives (real pushes are untested).
 Audit fixes (11 findings) done 2026-12-24: PR #288 merged, server scripts installed (88e4edf), no session restarted. Jonathan: Update now.
 P0 parity done 2026-12-20 (PRs #273-#282, SCRIPT_API 61 installed). Jonathan: Update now, then try on the phone: effort/Fast, Camera, share into a chat, tool cards + todo chip + Changes, search/copy/unread dots, push switches + notify once, Fork / new worktree. The copy/restore test flake was a real race (a finished job reported as failed), fixed 2026-12-27.

@@ -57,7 +57,7 @@ Full steps and what each part does are under [Install on the phone](#install-on-
 - Code and commands in replies get a **Copy** box (also `! command` lines); a whole-reply Copy sits next to Play. `/clear`, `/reset` and `/new` empty the chat view at once.
 - **Permissions screen** (also `/permissions`): edit Claude's allow, ask and deny rules and default mode for a session, at user, project or local level.
 - A full-screen **log** with answer keys (1 2 3 ↑ ↓ y n Esc Enter) for anything the chat can't show.
-- Safe **Restart** (reopens the same conversation), **Restart all**, Stop.
+- Safe **Restart** (reopens the same conversation), **Restart all**, Stop. **Save and restart** first tells every Code chat to save its place, waits up to 10 minutes, restarts each one when it is ready and lets it go on; chats with a question for you are left alone.
 
 </td>
 </tr>
