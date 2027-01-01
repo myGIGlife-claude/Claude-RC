@@ -19,7 +19,7 @@ set -uo pipefail
 # session previews, 16 = in-app chat (PIN), 17 = chat uploads + chat log,
 # 18 = MCP sign-in, 19 = repo delete/rename/visibility, 20 = doctor-start, 21 = chat-file, 22 = chat mode, 23 = chat model, 24 = chat questions, 25 = team, 26 = cluster (accounts + usage), 27 = per-chat workers, 32 = cluster-config (per-chat parallel tasks, hand back to main near the 5 h limit), 30 = push (push-config/-register/-session/-test, sessions.push_done), 33 = skills-update, 34 = migrate (migrate-plan/-keygen/-authorize/-send/-passphrase/-status/-restore), 35 = migrate verify/user/signout/reboot (migrate-sudo-check/-create-user/-verify/-signout-old/-reboot), 36 = migrate-clone + a login key and apt tools in migrate-create-user, 37 = worker kinds (worker-add <name> [claude|codex|gemini], kind in worker-list/cluster; Gemini signs in with worker-set-key), 38 = set-secret-file, _FILE/_CREDENTIALS endings, 39 = hosts (host-list/-probe/-add/-test/-remove/-session/-attach), 40 = host-keygen, auth generated, 41 = host-harden, 42 = host-keyimport, 43 = Google Drive backup (drive-login-start/-poll, drive-status/-passphrase/-backup/-backup-status/-list/-delete/-schedule/-logout/-restore)., 44 = host-authorize, 45 = host-key-export, 46 = knowledge-status/-schedule/-refresh, 47 = General chat (general-list/-new/-open/-rename/-stop/-delete, sessions general/chat_id), 50 = grok worker kind, 51 = grok account sign-in (device code; worker-login-cancel), 52 = gemini account sign-in, fail-fast quota errors, 53 = starred-chat queue (queue-status/-on/-off/-star/-log, sessions.starred), 54 = worker-rename, 55 = inbox (inbox, inbox-dismiss), 56 = no chat PIN, 58 = copy between servers (copy-list/-keygen/-authorize/-probe/-send/-status/-apply/-cancel), 59 = activity view (tool details, todos, chat-changes), 60 = push categories + notify-once (push-categories/-category/-notify-once), 61 = chat-fork + session-worktree, 62 = project files + chat search (files-list/-read/-write/-search, chats-search), briefing (briefing/-schedule), live progress (progress-push), web preview (preview-ports, preview-connect)
 # Bump when the app starts needing a new server feature.
-SCRIPT_API=62
+SCRIPT_API=63
 CLAUDERC_REPO="${CLAUDERC_REPO:-myGIGlife-claude/Claude-RC}"
 CLAUDERC_RAW="${CLAUDERC_RAW:-https://raw.githubusercontent.com}"
 CLAUDERC_API="${CLAUDERC_API:-https://api.github.com}"
@@ -5432,6 +5432,7 @@ queue_tick() {
   QNOW="${CLAUDERC_NOW:-$(date +%s)}"
   conf="$(queue_conf)"
   [[ "$(jq -r .enabled <<<"$conf")" == true && "$(jq -r '.stars | length' <<<"$conf")" -gt 0 ]] || return 0
+  restart_all_running && return 0   # never start a turn in a chat that is about to restart
   QMAX5="$(jq -r .max_5h <<<"$conf")"; QMAX7="$(jq -r .max_7d <<<"$conf")"; QMAXTURN="$(jq -r .max_turn_min <<<"$conf")"; par="$(jq -r .parallel <<<"$conf")"
   QST="$(jq -c 'if type == "object" then . else {} end' "$QUEUE_DIR/state.json" 2>/dev/null || echo '{}')"
   QLU="$(jq -r '._limited_until // 0' <<<"$QST")"
@@ -5480,6 +5481,116 @@ queue_tick() {
   fi
   QST="$(jq -c --argjson lu "$QLU" '._limited_until = $lu' <<<"$QST")"
   printf '%s\n' "$QST" >"$QUEUE_DIR/state.json.new" && chmod 600 "$QUEUE_DIR/state.json.new" && mv "$QUEUE_DIR/state.json.new" "$QUEUE_DIR/state.json"
+}
+
+# ---- Save and restart (.claude/rules/app-server.md): tell every Code chat a restart is coming, wait until each has saved
+# its place, restart it, and tell the ones that were in the middle of something to go on. ----
+# A detached worker does it, so the phone can leave. It holds restart-all/lock (fd 8) as long as it lives: lock taken =
+# running. Nothing is ever forced: a chat with an open question, or one that doesn't finish in time, is left alone.
+RESTART_ALL_DIR="$LAUNCHER_CONFIG_DIR/restart-all"
+RESTART_ALL_WAIT="${CLAUDERC_RESTART_WAIT:-600}"     # seconds a chat gets to save (the tests make these short)
+RESTART_ALL_POLL="${CLAUDERC_RESTART_POLL:-5}"
+RESTART_ALL_RESUME="${CLAUDERC_RESTART_RESUME:-120}" # seconds a restarted chat gets to show its input box
+# The same text for every chat: no names, paths or replies from one chat ever go into another.
+RESTART_ALL_MSG='[cLaudeRC restart] This session restarts in a few minutes. The conversation is kept, but background commands, helper agents and anything you are watching will stop. Finish the step you are on and start nothing new. Save your place: if this project has a PLAN.md, bring "Current task" up to date so the work can go on from there, and commit finished work on its branch. Do not push, merge or deploy just for this. If there is nothing new to save, change nothing. If you are waiting for the owner to answer a question, repeat that question. Then end your reply with one line: RESTART: continue (you still have work to go on with after the restart, including something you were waiting for) or RESTART: ready (nothing to go on with).'
+RESTART_ALL_GO='[cLaudeRC restart] The restart is done. Go on with what you were doing. Background commands and helper agents you had running were stopped: check what they finished, and start again only what is still needed.'
+
+restart_all_running() { [[ -e "$RESTART_ALL_DIR/lock" ]] && ! flock -n "$RESTART_ALL_DIR/lock" true; }
+
+restart_all_json() {
+  local running=false; restart_all_running && running=true   # read before the file: a job that just ended has written its end by then
+  jq -c --argjson r "$running" '{running:$r, started, deadline, finished, sessions}' "$RESTART_ALL_DIR/status.json" 2>/dev/null ||
+    echo '{"running":false,"started":0,"deadline":0,"finished":0,"sessions":[]}'
+}
+
+do_restart_all_status() { [[ $# -eq 0 ]] || bad_args "restart-all-status takes no arguments"; api_ok "$(restart_all_json)"; }
+
+do_restart_all_start() {
+  [[ $# -eq 0 ]] || bad_args "restart-all-start takes no arguments"
+  local names now
+  mkdir -p "$RESTART_ALL_DIR" && chmod 700 "$RESTART_ALL_DIR" || api_err internal "Couldn't prepare the restart."
+  exec 8>>"$RESTART_ALL_DIR/lock"
+  flock -w 2 8 || api_err busy "A save and restart is already running."
+  # General chats have their own tab and are left out, as in "Restart all".
+  names="$(sessions_list_json | jq -c '[.[] | select(.general | not) | .name]')"
+  [[ -n "$names" && "$names" != "[]" ]] || api_err invalid_name "No Code chats are running."
+  now="$(date +%s)"
+  inbox_put "$RESTART_ALL_DIR/status.json" "$(jq -cn --argjson n "$names" --argjson t "$now" --argjson w "$RESTART_ALL_WAIT" \
+    '{started:$t, deadline:($t + $w), finished:0, sessions:[$n[] | {session:., state:"waiting"}]}')" || api_err internal "Couldn't prepare the restart."
+  setsid "$SCRIPT_PATH" --restart-all-worker </dev/null >/dev/null 2>&1 3>&- 9>&- &   # keeps fd 8, the lock
+  exec 8>&-
+  api_ok "$(restart_all_json)"
+}
+
+# ra_set <session> <state>. States: waiting, saving, restarting, resuming, then one of the ends: restarted, resumed,
+# fresh (restarted, but the old conversation didn't open), answer (restarted, needs the owner), question, late, failed.
+ra_set() {
+  RA="$(jq -c --arg s "$1" --arg st "$2" '(.sessions[] | select(.session == $s) | .state) = $st' <<<"$RA")"
+  inbox_put "$RESTART_ALL_DIR/status.json" "$RA" || true
+}
+ra_in() { jq -r --arg st "$1" '.sessions[] | select(.state == $st) | .session' <<<"$RA"; }
+
+# ra_restart <session> <go on: 1|0>
+ra_restart() {
+  local out
+  ra_set "$1" restarting
+  # Its own process (api_ok exits), without the lock: a tmux server it has to start would keep it forever.
+  out="$("$SCRIPT_PATH" --api restart "$1" </dev/null 2>/dev/null 8>&-)"
+  if [[ "$(jq -r '.ok' <<<"$out" 2>/dev/null)" != true ]]; then
+    # Busy again (the owner wrote something): back to waiting.
+    if [[ "$(jq -r '.error.code // ""' <<<"$out" 2>/dev/null)" == session_busy ]]; then ra_set "$1" saving; else ra_set "$1" failed; fi
+  elif [[ "$(jq -r '.data.resumed' <<<"$out")" != true && -n "${RA_FILE[$1]}" ]]; then ra_set "$1" fresh
+  elif [[ "$2" == 1 ]]; then RA_UNTIL[$1]=$(($(date +%s) + RESTART_ALL_RESUME)); ra_set "$1" resuming
+  elif [[ "$(jq -r '.data.waiting' <<<"$out")" == true ]]; then ra_set "$1" answer
+  else ra_set "$1" restarted; fi
+}
+
+restart_all_worker() {
+  exec 3>/dev/null   # api_err (inside chat_paste) writes here; nobody is listening
+  local s screen r f n deadline
+  declare -A RA_FILE=() RA_BASE=() RA_UNTIL=()
+  RA="$(jq -c . "$RESTART_ALL_DIR/status.json")" || return 1
+  deadline="$(jq -r .deadline <<<"$RA")"
+  for s in $(ra_in waiting); do
+    screen="$(chat_screen "$s")"
+    if grep -qE "$WAIT_RE" <<<"$screen"; then ra_set "$s" question; continue; fi
+    f="$(chat_transcript "$s")"; RA_FILE[$s]="$f"
+    n="$([[ -f "$f" ]] && wc -l <"$f" || echo 0)"; RA_BASE[$s]="$n"
+    if ! grep -q "esc to interrupt" <<<"$screen"; then
+      ((n > 0)) || continue   # never used: nothing to save, restarted below
+      r="$(queue_reply "$f" $((n > 400 ? n - 400 : 0)))"
+      if queue_has '^QUESTION:' "$(jq -r .text <<<"$r")"; then ra_set "$s" question; continue; fi
+    fi
+    if ( chat_paste "$s" "$RESTART_ALL_MSG" ) >/dev/null 2>&1; then ra_set "$s" saving; else ra_set "$s" failed; fi
+  done
+  # Only now: a restart takes a while, and the others should be saving meanwhile.
+  for s in $(ra_in waiting); do ra_restart "$s" 0; done
+  while [[ -n "$(ra_in saving)$(ra_in resuming)" ]]; do
+    for s in $(ra_in saving); do
+      tmux has-session -t "=$s" 2>/dev/null || { ra_set "$s" failed; continue; }
+      screen="$(chat_screen "$s")"
+      if ! grep -qE "$WAIT_RE|esc to interrupt" <<<"$screen"; then
+        f="${RA_FILE[$s]}"; [[ -n "$f" ]] || { f="$(chat_transcript "$s")"; RA_FILE[$s]="$f"; }
+        r="$(queue_reply "$f" "${RA_BASE[$s]}")"
+        if [[ "$(jq -r .api <<<"$r")" == true ]]; then ra_set "$s" failed; continue; fi   # a usage limit or an API error
+        if [[ "$(jq -r .stop <<<"$r")" == end_turn ]]; then
+          if queue_has '^RESTART: continue$' "$(jq -r .text <<<"$r")"; then ra_restart "$s" 1; continue; fi
+          if queue_has '^RESTART: ready$' "$(jq -r .text <<<"$r")"; then ra_restart "$s" 0; continue; fi
+        fi
+      fi
+      (($(date +%s) < deadline)) && continue
+      if grep -qE "$WAIT_RE" <<<"$screen"; then ra_set "$s" question; else ra_set "$s" late; fi
+    done
+    for s in $(ra_in resuming); do
+      screen="$(chat_screen "$s")"
+      # Only once Claude's input box is up, and never into a question (e.g. a new MCP server to approve).
+      if grep -q '^❯' <<<"$screen" && ! grep -qE "$WAIT_RE" <<<"$screen" && ( chat_paste "$s" "$RESTART_ALL_GO" guard ) >/dev/null 2>&1; then
+        ra_set "$s" resumed
+      elif (($(date +%s) >= RA_UNTIL[$s])); then ra_set "$s" answer; fi
+    done
+    sleep "$RESTART_ALL_POLL"
+  done
+  inbox_put "$RESTART_ALL_DIR/status.json" "$(jq -c --argjson t "$(date +%s)" '.finished = $t' <<<"$RA")"
 }
 
 # ---------------- Inbox: what needs the owner right now (SCRIPT_API 55, docs/ultimate-design.md section 1) ----------------
@@ -8062,6 +8173,8 @@ api_main() {
     run)                 do_run "$@" ;;
     claude-cmd)          do_claude_cmd "$@" ;;
     restart)             do_restart "$@" ;;
+    restart-all-start)   do_restart_all_start "$@" ;;
+    restart-all-status)  do_restart_all_status "$@" ;;
     chat-fork)           do_chat_fork "$@" ;;
     session-worktree)    do_session_worktree "$@" ;;
     keys)                do_keys "$@" ;;
@@ -8179,6 +8292,7 @@ main() {
     --migrate-worker) shift; migrate_worker "$@" ;;
     --drive-backup-run) shift; drive_backup_run "$@" ;;
     --queue-tick) queue_tick ;;
+    --restart-all-worker) restart_all_worker ;;
     --briefing-tick) briefing_tick ;;
     --mcp-refresh) mcp_refresh_now ;;
     --version) echo "$SCRIPT_API" ;;

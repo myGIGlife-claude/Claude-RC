@@ -238,6 +238,63 @@ if [[ "${1:-}" == files ]]; then
   ((failn == 0)); exit
 fi
 
+# ---- Save and restart (SCRIPT_API 63). Runs with the rest, or alone: test-api.sh restart ----
+restart_all_tests() {
+  local x i d sid st bad P="$HOME/.claude/projects" touched=0
+  echo "save and restart"
+  for bad in "restart-all-start x" "restart-all-start --force" "restart-all-status x"; do api "$bad"; ferr "runner refuses '$bad'" forbidden; done
+  tmux kill-server 2>/dev/null; sleep 0.5; rm -rf "$HOME/.config/claude-launcher/restart-all"
+  api "restart-all-status"; check "no job yet: not running, no chats" "$(jqt '.ok and .data.running == false and .data.sessions == []')"
+  api "restart-all-start"; ferr "no Code chat running" invalid_name
+  [[ -f "$STUB_STATE/rc_enabled" ]] || { touch "$STUB_STATE/rc_enabled"; touched=1; }
+  touch "$STUB_STATE/show_box" "$STUB_STATE/ask_ra5"; mkdir -p "$HOME/.config/claude-launcher" "$HOME/.config/claude-setup"; touch "$HOME/.config/claude-setup/remote-control-confirmed"   # no 15 s wait for that question
+  ratr() { echo "$P/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$HOME/projects/$1")/${1#ra}1111111-2222-3333-4444-555555555555.jsonl"; }
+  rasay() { jq -nc --arg t "$2" '{type:"assistant",uuid:"r",message:{role:"assistant",stop_reason:"end_turn",content:[{type:"text",text:$t}]}}' >>"$(ratr "$1")"; }
+  rast() { jq -r --arg s "$1" '.data.sessions[] | select(.session == $s) | .state' <<<"$OUT"; }
+  # ra1 ready, ra2 go on, ra3 asked a question, ra4 stays busy, ra5 never used and asks something once restarted, ra6 question on screen, ra7 ends without the line
+  for i in 1 2 3 4 5 6 7; do
+    x="ra$i"; d="$HOME/projects/$x"; mkdir -p "$d" "$(dirname "$(ratr $x)")"; st=""
+    [[ $i == 4 ]] && st="esc to interrupt"; [[ $i == 6 ]] && st="Enter to confirm"
+    tmux new-session -d -s "$x" -x 200 -y 40 -c "$d" "bash -c 'echo $st; cat; : claude'"
+    [[ $i == 5 ]] || echo '{"type":"user","uuid":"u","message":{"role":"user","content":"hi"}}' >"$(ratr $x)"
+  done
+  rasay ra1 "Earlier text. RESTART: continue"; rasay ra3 "QUESTION: blue or green?"
+  sleep 0.6
+  export CLAUDERC_RESTART_WAIT=22 CLAUDERC_RESTART_POLL=1 CLAUDERC_RESTART_RESUME=15
+  api "restart-all-start"
+  check "start: running, every Code chat listed" "$(jqt '.ok and .data.running and (.data.sessions | map(.session) | sort) == ["ra1","ra2","ra3","ra4","ra5","ra6","ra7"] and .data.deadline > .data.started')"
+  api "restart-all-start"; ferr "a second start while it runs" busy
+  for ((i = 0; i < 40; i++)); do api "restart-all-status"; [[ "$(rast ra7)" == saving ]] && break; sleep 0.5; done
+  check "the phone sees it at work" "$(jqt '.ok and .data.running and .data.finished == 0')"
+  tmux capture-pane -p -J -t "=ra1:" | grep -q 'cLaudeRC restart\] This session restarts'; check "a chat gets the message" $?
+  ! tmux capture-pane -p -J -t "=ra3:" | grep -q 'cLaudeRC restart' && ! tmux capture-pane -p -J -t "=ra6:" | grep -q 'cLaudeRC restart'; check "nothing is typed into a chat that waits for the owner" $?
+  [[ "$(rast ra1)" == saving ]]; check "the line in an older reply doesn't count" $?
+  rasay ra1 $'Saved.\n\nRESTART: ready'; rasay ra2 $'Saved.\n\n**RESTART: continue**'; rasay ra4 "RESTART: ready"; rasay ra7 "Saved everything."
+  for ((i = 0; i < 90; i++)); do api "restart-all-status"; [[ "$(jqt '.data.running == false')" == 0 ]] && break; sleep 1; done
+  check "it ends by itself" "$(jqt '.ok and .data.running == false and .data.finished >= .data.started')"
+  check "each chat's end" "$(jqt '[.data.sessions[] | {key:.session, value:.state}] | from_entries == {ra1:"restarted", ra2:"resumed", ra3:"question", ra4:"late", ra5:"answer", ra6:"question", ra7:"late"}')"
+  for x in ra1 ra2; do
+    sid="$(basename "$(ratr $x)" .jsonl)"
+    tmux list-panes -t "=$x" -F '#{pane_start_command}' | grep -q -- "--resume $sid"; check "$x reopened its own conversation" $?
+  done
+  tmux capture-pane -p -J -t "=ra2:" | grep -q 'The restart is done'; check "the one with work left is told to go on" $?
+  ! tmux capture-pane -p -J -t "=ra1:" | grep -q 'The restart is done'; check "...the finished one is not" $?
+  for x in ra3 ra4 ra6 ra7; do tmux list-panes -t "=$x" -F '#{pane_start_command}' | grep -q 'cat; : claude' || break; done; check "chats left alone still run as they were" $?
+  [[ "$(stat -c %a "$HOME/.config/claude-launcher/restart-all/status.json")" == 600 ]]; check "its file is private" $?
+  api "restart-all-start"; check "the lock is free again (restarted chats don't hold it)" "$(jqt '.ok and .data.running')"
+  pkill -f -- "$HOME/bin/claude-setup.sh --restart-all-worker"; sleep 1.5
+  api "restart-all-status"; check "a job that was killed is not shown as running" "$(jqt '.ok and .data.running == false and .data.finished == 0')"
+  unset CLAUDERC_RESTART_WAIT CLAUDERC_RESTART_POLL CLAUDERC_RESTART_RESUME
+  for i in 1 2 3 4 5 6 7; do tmux kill-session -t "=ra$i" 2>/dev/null; rm -rf "$HOME/projects/ra$i" "$(dirname "$(ratr ra$i)")"; done
+  rm -f "$STUB_STATE/show_box" "$STUB_STATE/ask_ra5"; ((touched)) && rm -f "$STUB_STATE/rc_enabled"
+  rm -rf "$HOME/.config/claude-launcher/restart-all"
+}
+if [[ "${1:-}" == restart ]]; then
+  restart_all_tests
+  echo; echo "$pass passed, $failn failed"
+  ((failn == 0)); exit
+fi
+
 echo "runner allowlist"
 for bad in "" "bash" "status; bash" 'status $(id)' "status && id" "rm -rf /" "start ../etc" \
   "start a b" "repos --all" "open not-a-repo" "open a/b --evil" "new x --owner" \
@@ -1326,6 +1383,9 @@ NOW=$(date +%s)
 
 echo "queue tick: sends, parallel, same repo (test 4)"
 qreset; qconf '["qa1","qa2","qb"]' 1; qusage 10
+mkdir -p "$HOME/.config/claude-launcher/restart-all"; exec 8>>"$HOME/.config/claude-launcher/restart-all/lock"; flock 8
+qtick 10; [[ "$(qsent qa1)" == 0 ]]; check "no turn starts while a save and restart runs" $?
+exec 8>&-
 qtick 10; qtick 10
 [[ "$(qsent qa1)" == 1 && "$(qsent qa2)" == 0 && "$(qsent qb)" == 0 && "$(qs qa1 state)" == running ]]; check "parallel 1: the first chat gets the fixed text once, the others nothing" $?
 qconf '["qa1","qa2","qb"]' 2; qtick 10
@@ -3864,6 +3924,7 @@ sed -i '/^ALLOW_RUN=1$/d' "$HOME/.config/claude-launcher/config"
 rm -f "$HOME/.local/bin/ssh" "$STUB_STATE/client-ip"
 
 files_tests
+restart_all_tests
 
 echo "team MCP server"
 OUT="$(python3 "$HERE/test-team.py" 2>&1)"; check "clauderc-team MCP self-check" $?
