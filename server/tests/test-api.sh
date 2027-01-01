@@ -247,11 +247,11 @@ restart_all_tests() {
   api "restart-all-status"; check "no job yet: not running, no chats" "$(jqt '.ok and .data.running == false and .data.sessions == []')"
   api "restart-all-start"; ferr "no Code chat running" invalid_name
   [[ -f "$STUB_STATE/rc_enabled" ]] || { touch "$STUB_STATE/rc_enabled"; touched=1; }
-  touch "$STUB_STATE/show_box"; mkdir -p "$HOME/.config/claude-launcher" "$HOME/.config/claude-setup"; touch "$HOME/.config/claude-setup/remote-control-confirmed"   # no 15 s wait for that question
+  touch "$STUB_STATE/show_box" "$STUB_STATE/ask_ra5"; mkdir -p "$HOME/.config/claude-launcher" "$HOME/.config/claude-setup"; touch "$HOME/.config/claude-setup/remote-control-confirmed"   # no 15 s wait for that question
   ratr() { echo "$P/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$HOME/projects/$1")/${1#ra}1111111-2222-3333-4444-555555555555.jsonl"; }
   rasay() { jq -nc --arg t "$2" '{type:"assistant",uuid:"r",message:{role:"assistant",stop_reason:"end_turn",content:[{type:"text",text:$t}]}}' >>"$(ratr "$1")"; }
   rast() { jq -r --arg s "$1" '.data.sessions[] | select(.session == $s) | .state' <<<"$OUT"; }
-  # ra1 ready, ra2 go on, ra3 asked a question, ra4 stays busy, ra5 never used, ra6 question on screen, ra7 ends without the line
+  # ra1 ready, ra2 go on, ra3 asked a question, ra4 stays busy, ra5 never used and asks something once restarted, ra6 question on screen, ra7 ends without the line
   for i in 1 2 3 4 5 6 7; do
     x="ra$i"; d="$HOME/projects/$x"; mkdir -p "$d" "$(dirname "$(ratr $x)")"; st=""
     [[ $i == 4 ]] && st="esc to interrupt"; [[ $i == 6 ]] && st="Enter to confirm"
@@ -272,7 +272,7 @@ restart_all_tests() {
   rasay ra1 $'Saved.\n\nRESTART: ready'; rasay ra2 $'Saved.\n\n**RESTART: continue**'; rasay ra4 "RESTART: ready"; rasay ra7 "Saved everything."
   for ((i = 0; i < 90; i++)); do api "restart-all-status"; [[ "$(jqt '.data.running == false')" == 0 ]] && break; sleep 1; done
   check "it ends by itself" "$(jqt '.ok and .data.running == false and .data.finished >= .data.started')"
-  check "each chat's end" "$(jqt '[.data.sessions[] | {key:.session, value:.state}] | from_entries == {ra1:"restarted", ra2:"resumed", ra3:"question", ra4:"late", ra5:"restarted", ra6:"question", ra7:"late"}')"
+  check "each chat's end" "$(jqt '[.data.sessions[] | {key:.session, value:.state}] | from_entries == {ra1:"restarted", ra2:"resumed", ra3:"question", ra4:"late", ra5:"answer", ra6:"question", ra7:"late"}')"
   for x in ra1 ra2; do
     sid="$(basename "$(ratr $x)" .jsonl)"
     tmux list-panes -t "=$x" -F '#{pane_start_command}' | grep -q -- "--resume $sid"; check "$x reopened its own conversation" $?
@@ -286,7 +286,7 @@ restart_all_tests() {
   api "restart-all-status"; check "a job that was killed is not shown as running" "$(jqt '.ok and .data.running == false and .data.finished == 0')"
   unset CLAUDERC_RESTART_WAIT CLAUDERC_RESTART_POLL CLAUDERC_RESTART_RESUME
   for i in 1 2 3 4 5 6 7; do tmux kill-session -t "=ra$i" 2>/dev/null; rm -rf "$HOME/projects/ra$i" "$(dirname "$(ratr ra$i)")"; done
-  rm -f "$STUB_STATE/show_box"; ((touched)) && rm -f "$STUB_STATE/rc_enabled"
+  rm -f "$STUB_STATE/show_box" "$STUB_STATE/ask_ra5"; ((touched)) && rm -f "$STUB_STATE/rc_enabled"
   rm -rf "$HOME/.config/claude-launcher/restart-all"
 }
 if [[ "${1:-}" == restart ]]; then

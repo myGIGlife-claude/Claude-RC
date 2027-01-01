@@ -5539,8 +5539,7 @@ ra_restart() {
   if [[ "$(jq -r '.ok' <<<"$out" 2>/dev/null)" != true ]]; then
     # Busy again (the owner wrote something): back to waiting.
     if [[ "$(jq -r '.error.code // ""' <<<"$out" 2>/dev/null)" == session_busy ]]; then ra_set "$1" saving; else ra_set "$1" failed; fi
-  elif [[ "$(jq -r '.data.resumed' <<<"$out")" != true ]]; then
-    if [[ -n "${RA_FILE[$1]}" ]]; then ra_set "$1" fresh; else ra_set "$1" restarted; fi
+  elif [[ "$(jq -r '.data.resumed' <<<"$out")" != true && -n "${RA_FILE[$1]}" ]]; then ra_set "$1" fresh
   elif [[ "$2" == 1 ]]; then RA_UNTIL[$1]=$(($(date +%s) + RESTART_ALL_RESUME)); ra_set "$1" resuming
   elif [[ "$(jq -r '.data.waiting' <<<"$out")" == true ]]; then ra_set "$1" answer
   else ra_set "$1" restarted; fi

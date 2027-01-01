@@ -28,6 +28,7 @@ case "$1 ${2:-}" in
       [[ "$a" == y ]] && touch "$S/rc_enabled"
     fi
     [[ -f "$S/show_box" ]] && printf '──────────\n❯ \n'   # Claude's input box
+    [[ -f "$S/ask_$2" ]] && echo 'Enter to confirm'   # stopped on a question right after the start
     exec sleep 1000 ;;
   "doctor ") printf '\033[1mNo installation issues found.\033[0m\n' ;;
   "plugin list")
